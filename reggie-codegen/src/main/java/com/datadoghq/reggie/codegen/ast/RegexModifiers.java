@@ -39,7 +39,8 @@ public class RegexModifiers {
     // (?u) - java.util.regex UNICODE_CASE. Rejected when combined with (?i) at the point
     // case folding applies: the JDK's UNICODE_CASE adds special/full case folds
     // (k/U+212A, s/U+017F, ss/U+00DF) that reggie's simple Unicode folding does not implement.
-    UNICODE_CASE('u');
+    UNICODE_CASE('u'),
+    UNIX_LINES('d');
 
     public final char symbol;
 

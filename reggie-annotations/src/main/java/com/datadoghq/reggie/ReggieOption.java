@@ -33,5 +33,9 @@ public enum ReggieOption {
    * {@link Reggie#compile(String, ReggieOptions)} throws {@link UnsupportedPatternException} for
    * such patterns instead of returning a JDK-backed matcher.
    */
-  ALLOW_JDK_FALLBACK
+  ALLOW_JDK_FALLBACK,
+  /** Emit JVM branches for the expression, including lookarounds and backtracking. */
+  BYTECODE,
+  /** Compile PCRE numeric escapes (for example, \100 as octal when group 100 is absent). */
+  PCRE
 }

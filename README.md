@@ -11,20 +11,20 @@ Reggie is a high-performance Java regex library that provides **two complementar
 1. **Compile-Time Generation** - Zero runtime overhead via annotation processing
 2. **Runtime Compilation** - Lazy bytecode generation with automatic caching
 
-Both approaches analyze each pattern and route it to one of three strategy families —
+By default, both approaches analyze each pattern and choose among strategies including
 DFA-backed (deterministic, longest-match), NFA/PikeVM-backed (Thompson construction, leftmost-first),
-or bounded-backtracking bytecode (shape-restricted, still O(n)) — then generate specialized
-bytecode. For patterns without backreferences, lookaround, atomic groups, possessive quantifiers,
-conditionals or recursion, one match or find call takes **linear time** in the input length.
-Patterns with those features have no linear-time guarantee. The ones that no specialized strategy
-can run go to a memoized backtracker whose work is polynomial, with step budgets that throw
-`MatchBudgetExceededException` instead of hanging. See [Known Limitations](#known-limitations).
+and bounded-backtracking bytecode. For regular patterns on the DFA and Thompson NFA paths,
+one match or find call takes **linear time** in the input length. Backreferences, lookaround,
+atomic groups, possessive quantifiers, conditionals and recursion may require backtracking.
+The [Java 21 API](#java-21-pattern-and-matcher) emits JVM branches for alternatives, repetitions
+and calls. Its backtracking is limited by step counts, not a linear-time bound. See [Known Limitations](#known-limitations).
 
 ## Table of Contents
 
 - [Why Reggie?](#why-reggie)
 - [Quick Start](#quick-start)
   - [Runtime API](#runtime-api-simplest)
+  - [Java 21 Pattern and Matcher](#java-21-pattern-and-matcher)
   - [Compile-Time API](#compile-time-api-zero-overhead)
 - [Performance](#performance)
 - [Performance Tuning](#performance-tuning)
@@ -107,15 +107,16 @@ while (matcher.find()) {
 }
 ```
 
-`Pattern.compile` checks JDK syntax and flags, then selects Reggie or falls back to the JDK.
-Use `JdkPattern.compile` to select the JDK explicitly, or `ReggiePattern.compile` to reject
-expressions that cannot use Reggie. Both classes are in `net.mizukilab.regex`. Share patterns
-between threads, not matchers.
+`Pattern.compile` and `ReggiePattern.compile` generate JVM bytecode. They never switch to a
+JDK matcher on failure or when you use a region, a mutable `CharSequence`, supplementary
+characters, replacements, streams or splits. Unsupported expressions fail at compile time.
+Share patterns between threads, not matchers.
 
-Reggie handles ordinary `String` searches, full matches and captures. Other `CharSequence`
-inputs and supplementary characters use the JDK. Splits use the JDK, as do stateful operations
-such as `region`, `usePattern`, `results` and replacements. When switching, the matcher can
-repeat the last search to restore its position and stays on the JDK for subsequent calls.
+The compiler uses `java.util.regex` to check Java syntax and flags, obtain group names and
+resolve character classes into code point ranges. It tests isolated code points for this step,
+not your input. `usePattern` replaces the compiled expression without changing the input,
+region or search position. The module does not retain a JDK pattern or matcher.
+
 These are source-compatible types, not subclasses of the final JDK classes. Keep the original
 imports at boundaries that require `java.util.regex.Pattern` or `java.util.regex.Matcher`.
 
@@ -200,11 +201,10 @@ categories.
 | Backreferences | ✅ Yes | ✅ Yes | ❌ No |
 | Lookahead/Lookbehind | ✅ Yes | ✅ Yes | ❌ No |
 
-¹ Applies to `Reggie.compile()` (default, native engine only — throws `UnsupportedPatternException`
-rather than silently degrading). Opting into `compileAllowingFallback()` /
-`ReggieOption.ALLOW_JDK_FALLBACK` delegates unsupported patterns to `java.util.regex`, which
-inherits JDK's backtracking worst case and is **not** ReDoS-safe. See
-[doc/agents-fallback-and-limitations.md](doc/agents-fallback-and-limitations.md).
+¹ The linear bounds exclude the Java 21 API, control verbs and the `BYTECODE` and `PCRE`
+options. Their generated code can backtrack and throws `MatchBudgetExceededException` if
+it exceeds the step limit. In the separate Reggie API, `Reggie.compileAllowingFallback()` and
+`ReggieOption.ALLOW_JDK_FALLBACK` can use `java.util.regex` with the JDK's backtracking cost.
 
 ² Patterns with backreferences, lookaround, atomic groups, possessive quantifiers, conditionals or
 recursion that no linear strategy can run go to `BackrefBacktrackMatcher`, a backtracker memoized
@@ -569,6 +569,10 @@ public abstract boolean find(String input)
 public abstract int findFrom(String input, int start)
 // Returns: start position of match, or -1 if not found
 
+// Return the full match or first search result with captures, or null if absent
+public MatchResult match(String input)
+public MatchResult findMatch(String input)
+
 // Get the pattern string
 public final String pattern()
 ```
@@ -602,18 +606,22 @@ Returns an instance of the generated implementation class.
 
 ## Supported Features
 
-**PCRE Compatibility**: 115/123 test cases pass (3 fail, 5 error) on a curated common-patterns suite —
-email/URL/IP/phone/JSON-style patterns; see `CorrectnessTest.testCommonPatterns`. On the full
-364-entry PCRE conformance corpus
-(`CorrectnessTest.testPCRECapturingGroups`), Reggie passes **98.1%** of the 262 cases it can
-evaluate; the remaining 102 entries use PCRE features not yet implemented (see
-[PCRE Conformance Roadmap](doc/plans/pcre-conformance-roadmap.md)).
+Choose the entry point according to the syntax you need:
 
-### ✅ Fully Supported
+- **Java 21 expressions**: [**`net.mizukilab.regex.Pattern.compile`**](#java-21-pattern-and-matcher)
+  compiles variable-width lookbehind (`(?<=a+)b`), nested assertions, grapheme clusters (`\X`),
+  grapheme boundaries (`\b{g}`) and the previous match end (`\G`) into bytecode.
+- **Reggie syntax**: `Reggie.compile()` and `@RegexPattern` choose a strategy by default.
+  Use `ReggieOption.BYTECODE` to compile branches, loops and assertions directly, or
+  `ReggieOption.PCRE` for the same code with PCRE numeric escapes. These options never use
+  JDK fallback, even if `ALLOW_JDK_FALLBACK` is also set.
+
+### Native regex syntax
 
 - **Character classes**: `[abc]`, `[a-z]`, `[^abc]`, `[a-zA-Z0-9]`
 - **Predefined classes**: `\d`, `\w`, `\s` (and negated: `\D`, `\W`, `\S`)
-- **Quantifiers**: `*`, `+`, `?`, `{n}`, `{n,}`, `{n,m}`
+- **Quantifiers**: `*`, `+`, `?`, `{n}`, `{n,}`, `{n,m}`, including lazy (`*?`, `+?`, `??`)
+  and possessive (`*+`, `++`, `?+`) forms
   - Whitespace inside quantifiers: `{ 3, 5 }`, `{ 3 }` (PCRE compatible)
 - **Escape sequences**:
   - Basic: `\n`, `\t`, `\r`, `\\`, `\/`
@@ -624,94 +632,68 @@ evaluate; the remaining 102 entries use PCRE features not yet implemented (see
   - Capturing: `(...)`
   - Non-capturing: `(?:...)`
   - Named groups: `(?<name>...)`, including extraction by name
-  - Non-capturing branch reset (numbered): `(?|(...)|(...))`
   - Atomic groups: `(?>...)`
 - **Anchors**:
   - Line: `^`, `$`
-  - String: `\A` (absolute start), `\Z` (end before optional newline)
+  - String: `\A` (absolute start), `\Z` (end before optional newline), `\z` (absolute end)
   - Word: `\b` (word boundary), `\B` (non-word boundary)
 - **Lookahead**: `(?=...)`, `(?!...)`, including checks inside repeats such as `(?:(?=\d)\d)+`
 - **Lookbehind**: `(?<=...)`, `(?<!...)` with fixed width. Capture-free top-level alternatives
-  may have different fixed widths, e.g. `(?<=ab|c)x`. Nested assertions and variable-width
-  branches are not supported.
+  may have different fixed widths, e.g. `(?<=ab|c)x`. For nested assertions or variable-width
+  branches accepted by the JDK, use the Java 21 compatibility module.
 - **Inline modifiers**:
   - Case-insensitive: `(?i)`
   - Dotall mode: `(?s)` - `.` matches newlines
   - Multiline: `(?m)`
   - Extended: `(?x)` - ignore whitespace and comments
   - Scoped: `(?i:...)` - modifier applies only inside the group
-- **Quantifiers**: greedy, non-greedy (`*?`, `+?`, `??`), possessive (`*+`, `++`, `?+`)
 - **Unicode**: categories (`\p{L}`), scripts (`\p{Script=Greek}`, `\p{sc=Grek}`, `\p{IsGreek}`),
   blocks (`\p{InGreek}`, `\p{blk=Basic_Latin}`), and their `\P` negations. Use
   `\N{GREEK CAPITAL LETTER OMEGA}` for a named character. Reggie also accepts `\p{Name=...}`.
   These match UTF-16 units in the Basic Multilingual Plane, not supplementary code points.
-- **Backreferences**: `\1`, `\2`, etc., including self-referencing backrefs within a single group
-  (`(a\1?){4}`), with limitations - see below
-- **Subroutine calls**: `(?1)`, `(?R)` for non-self-embedding references (calls that don't recurse
-  into themselves); self-embedding/context-free recursion is a permanent limitation - see below
+- **Captures and backreferences**: `match` and `findMatch` return numbered and named captures,
+  including variable-width groups. `(?<word>[a-z]+):\k<word>` matches `abc:abc` and captures
+  `abc` as `word`. On `aaaa`, `findMatch` returns `aaaa` for `(a+)\1` and `aa` for `(a+?)\1`.
+  Self-references such as `(a\1?){4}` also work.
 
-### 🚧 Partial Support / Limitations
+### PCRE extensions
 
-- **Capturing group extraction**: Basic support for fixed-width patterns
-  - Works: `(abc)\1` matches "abcabc"
-  - Limited: Variable-width patterns with quantifiers require backtracking
-- **Backreferences**: Fixed and lazy captures work, e.g. `(a{2})\1` matches `aaaa` and
-  `(a+?)\1` finds `aa` first in `aaaa`. Some combinations with repeated assertions or
-  ambiguous captures still require JDK fallback.
-- **Non-greedy quantifiers**: `*?`, `+?`, `??`
-  - Basic support, complex interactions with lookahead/backref limited
-- **Conditional patterns**: `(?(condition)yes|no)` - basic cases work; combining a conditional with
-  a backref inside a repeated group (`(a(?(1)\1)){4}`) is a known bug, not yet fixed
+Use the Reggie API for PCRE-only syntax. The Java 21 API checks Java syntax first.
 
-### ❌ Not Yet Supported
+```java
+var options = ReggieOptions.builder().enable(ReggieOption.PCRE).build();
+var matcher = Reggie.compile("(abc)\\100", options);
+matcher.matches("abc@"); // true
+```
 
-**Permanent limitation** (would require unbounded backtracking to support - see
-[PCRE Conformance Roadmap](doc/plans/pcre-conformance-roadmap.md#architectural-ceiling-100-is-not-the-target)):
+At build time, use `@RegexPattern(value = "(abc)\\100", options = ReggieOption.PCRE)`.
+Without `PCRE`, `\100` after one capture means group 1 followed by `00`, not octal `@`.
 
-- **Self-embedding recursive subroutines**: `(?1)`/`(?R)` calls that recurse into their own group,
-  e.g. palindrome patterns like `^((.)(?1)\2|.?)$`
-- **Backtracking control verbs**: `(*MARK)`, `(*PRUNE)`, `(*SKIP)`, `(*THEN)`
+- **Relative backreferences**: `(a)\g{-1}` matches `aa`.
+- **Branch reset**: `^(?|(?<x>a)|(?<x>b))\1$` reuses group 1 and its name across alternatives.
+- **Conditionals**: `(a)?(?(1)b|c)` matches `ab` or `c`. The bytecode path also handles
+  repeated captures such as `^(a(?(1)\1)){4}$` on `aaaaaaaaaa`.
+- **Subroutines**: `(?1)` calls group 1, `(?-2)` and `(?+1)` use relative group numbers,
+  and `(?R)` calls the whole expression.
+- **Backtracking control**: `(*MARK:name)`, `(*PRUNE)`, `(*THEN)`, `(*SKIP)`, `(*SKIP:name)`,
+  `(*COMMIT)` and `(*FAIL)` / `(*F)`. For example, `ab(*SKIP)(*F)|b` finds only the last `b` in `abb`.
 
-**Not yet implemented** (ordinary backlog, no architecture change needed):
+### Remaining limits
 
-- **Branch reset groups with named captures**: `(?|(?'a'aaa)|(?'a'b))` - the numbered form works
-- **Relative backreferences**: `(?-2)`, `(?+1)`
-
-### Recent Improvements
-
-- ✅ Whitespace in quantifiers (PCRE compatible)
-- ✅ Octal escape sequences (`\0100`, `\0377`)
-- ✅ Hex escape sequences (`\x40`, `\xFF`)
-- ✅ Dotall mode `(?s)` - dot matches newlines
-- ✅ Absolute string anchors `\A` and `\Z`
-- ✅ Possessive quantifiers, atomic groups, Unicode `\p{L}`/`\p{N}`, scoped inline modifiers, named
-  group extraction, self-referencing backrefs
-
-See [PCRE Conformance Roadmap](doc/plans/pcre-conformance-roadmap.md) for detailed compatibility status.
+- The Java bytecode path rejects `CANON_EQ` unless `LITERAL` is set. Large generated methods
+  and string constants are subject to JVM class file limits.
+- `PCRE` does not implement every PCRE construct. `CorrectnessTest.testPcreBytecodeCaptures`
+  checks all **364** capture cases in the included PCRE suite. All **364** pass with `PCRE`;
+  the default Reggie strategy passes **345**. `testCommonPatterns` passes **123/123**.
 
 ## How It Works
 
 ### Pattern Analysis & Strategy Selection
 
-Reggie analyzes each pattern and selects the optimal matching strategy:
-
-```
-Pattern Analysis Decision Tree:
-│
-├─ Has backreferences? ───────────────────────► Thompson NFA (bytecode)
-│
-├─ Has lookahead/lookbehind? ─────────────────► Hybrid DFA+NFA (bytecode)
-│
-├─ Pure regular (no extended features)?
-│  │
-│  ├─ Simple pattern (<50 states)? ──────────► Pure DFA Unrolled (bytecode)
-│  │
-│  ├─ Medium complexity (50-500 states)? ────► Pure DFA Switch (bytecode)
-│  │
-│  └─ Complex pattern (>500 states)? ────────► Thompson NFA (bytecode)
-│
-└─ Unsupported features? ─────────────────────► Compile-time error
-```
+Reggie selects a strategy based on the pattern and the captures it needs to track. Regular
+patterns can use a DFA or Thompson NFA. Backreferences, lookarounds and recursive calls can
+use specialized strategies or the memoized backtracker described in [Engine Comparison](#engine-comparison).
+The [entry point](#supported-features) determines whether JDK fallback is available.
 
 Beyond this top-level routing, some structural shapes get a dedicated fast path instead of a
 general-purpose engine. For example, `BITSTATE_BYTECODE` recognizes patterns of the form
@@ -840,6 +822,7 @@ reggie/
 ├── reggie-codegen/         # Shared bytecode generation (AST, NFA, DFA, codegen)
 ├── reggie-processor/       # Annotation processor (compile-time path)
 ├── reggie-runtime/         # Runtime API + interfaces
+├── regine-compatible/      # Java 21 Pattern and Matcher API with generated bytecode
 ├── reggie-benchmark/       # Performance benchmarks and examples
 ├── reggie-integration-tests/ # PCRE/RE2 conformance test suites
 └── doc/                    # Documentation and research notes
@@ -922,7 +905,7 @@ Reggie is based on decades of regex engine research:
 
 - [PCRE (Perl Compatible Regular Expressions)](https://www.pcre.org/)
   - Industry-standard regex compatibility target
-  - Reggie passes 98.1% of the evaluable cases in the 364-entry PCRE conformance corpus
+  - See [PCRE extensions](#pcre-extensions) and [remaining limits](#remaining-limits).
 
 ### Novel Contributions
 
@@ -932,13 +915,12 @@ Based on extensive research, Reggie's hybrid compile-time/runtime approach is **
 - Combines .NET's source generation concept with Java annotation processing
 - Unified codegen for both compile-time and runtime paths
 - Industry-proven hybrid DFA/NFA strategy
-- High PCRE compatibility (98.1% of evaluable corpus cases) without exponential backtracking
 
 ## Known Limitations
 
 ### Complexity limits
 
-- Linear time holds per call. Iterating m matches over one input can cost O(n · m) on the DFA
+- On linear strategies, the bound holds per call. Iterating m matches over one input can cost O(n · m) on the DFA
   strategies.
 - Backreferences, lookaround, atomic groups, possessive quantifiers, conditionals and recursion
   have no linear-time guarantee. On the memoized backtracker they are polynomial and capped by
@@ -955,8 +937,7 @@ repeats and `$` before consuming branches, and avoids recording an extra capture
 backreference in `(\1)*`. `AlgorithmicFuzzTest` compares generated cases with the JDK;
 passing that sample does not imply identical behavior for every pattern.
 CI allows up to 28 pre-existing divergences in this check. That limit is not a count of
-current failures. For unsupported patterns, `Reggie.compile()` throws `UnsupportedPatternException`. Use
-`Reggie.compileAllowingFallback()` to allow JDK matching instead.
+current failures. See [Supported Features](#supported-features) for when to use the JDK.
 
 ## Contributing
 
@@ -965,7 +946,6 @@ Reggie is production-ready. Contributions are welcome!
 ### Areas for Contribution
 
 - **Performance optimization**: Improve generated code quality
-- **Feature implementation**: Capturing groups, backreferences
 - **Benchmark suite**: More comprehensive performance tests
 - **Documentation**: Tutorials, examples, use cases
 - **Testing**: Edge cases, correctness validation

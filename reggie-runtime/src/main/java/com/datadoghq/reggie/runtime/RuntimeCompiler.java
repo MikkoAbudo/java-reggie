@@ -51,6 +51,7 @@ import com.datadoghq.reggie.codegen.codegen.BackreferenceBytecodeGenerator;
 import com.datadoghq.reggie.codegen.codegen.BitParallelGlushkovBytecodeGenerator;
 import com.datadoghq.reggie.codegen.codegen.BitStateBytecodeGenerator;
 import com.datadoghq.reggie.codegen.codegen.BoundedQuantifierBytecodeGenerator;
+import com.datadoghq.reggie.codegen.codegen.ChoiceBytecodeGenerator;
 import com.datadoghq.reggie.codegen.codegen.ConcatGreedyGroupBytecodeGenerator;
 import com.datadoghq.reggie.codegen.codegen.ConcatQuantifiedGroupsBytecodeGenerator;
 import com.datadoghq.reggie.codegen.codegen.CountingGlushkovBytecodeGenerator;
@@ -541,6 +542,42 @@ public class RuntimeCompiler {
         () -> LinearTokenSequenceAdmission.forFlags(pattern, flags));
   }
 
+  /** Compiles validated Java syntax to an immutable matcher. No JDK matcher is retained. */
+  public static CompiledRegex compileJavaBytecode(String pattern, int flags) {
+    if ((flags & java.util.regex.Pattern.CANON_EQ) != 0
+        && (flags & java.util.regex.Pattern.LITERAL) == 0)
+      throw new UnsupportedPatternException("CANON_EQ requires canonical expansion");
+    String source = pattern;
+    if ((flags & java.util.regex.Pattern.LITERAL) != 0) {
+      source = java.util.regex.Pattern.quote(source);
+      flags &=
+          java.util.regex.Pattern.CASE_INSENSITIVE
+              | java.util.regex.Pattern.UNICODE_CASE
+              | java.util.regex.Pattern.UNICODE_CHARACTER_CLASS;
+    }
+    var parser = new RegexParser(true, false, flags);
+    try {
+      return emitChoices(pattern, parser, parser.parse(source));
+    } catch (RegexParser.ParseException e) {
+      throw new UnsupportedPatternException("Unable to emit Java expression: " + e.getMessage(), e);
+    }
+  }
+
+  private static CompiledRegex emitChoices(String pattern, RegexParser parser, RegexNode ast) {
+    var generator =
+        new ChoiceBytecodeGenerator(
+            "com/datadoghq/reggie/runtime/GeneratedRegex",
+            parser.groupCount(),
+            parser.getGroupNameMap());
+    try {
+      byte[] bytes = generator.generate(ast, pattern);
+      var cls = LOOKUP.defineHiddenClass(bytes, true).lookupClass().asSubclass(CompiledRegex.class);
+      return cls.getDeclaredConstructor().newInstance();
+    } catch (ReflectiveOperationException e) {
+      throw new IllegalStateException("Cannot load compiled expression", e);
+    }
+  }
+
   /** Compile pattern with runtime compilation options. */
   public static ReggieMatcher compile(String pattern, ReggieOptions options) {
     return compile(
@@ -728,7 +765,7 @@ public class RuntimeCompiler {
    * differently from the JDK.
    */
   private static ReggieMatcher wrapCompiled(ReggieMatcher matcher, String pattern) {
-    if (matcher == null || matcher.isJdkFallback()) {
+    if (matcher == null || matcher instanceof CompiledRegex || matcher.isJdkFallback()) {
       return matcher;
     }
     PrefilterFact fact =
@@ -1284,7 +1321,9 @@ public class RuntimeCompiler {
 
   private static ReggieMatcher fallbackOrThrow(
       String pattern, String reason, Map<String, Integer> nameMap, ReggieOptions options) {
-    if (!options.has(ReggieOption.ALLOW_JDK_FALLBACK)) {
+    if (!options.has(ReggieOption.ALLOW_JDK_FALLBACK)
+        || options.has(ReggieOption.BYTECODE)
+        || options.has(ReggieOption.PCRE)) {
       throw new UnsupportedPatternException(reason);
     }
     ReggieMatcher fallback;
@@ -1596,8 +1635,14 @@ public class RuntimeCompiler {
       LinearTokenSequenceAdmission linearTokenSequenceAdmission) {
     try {
       // 1. Parse pattern to AST
-      RegexParser parser = new RegexParser();
+      boolean pcre = options.has(ReggieOption.PCRE);
+      boolean emitBytecode = pcre || options.has(ReggieOption.BYTECODE);
+      RegexParser parser = new RegexParser(emitBytecode, pcre, -1);
       RegexNode ast = parser.parse(pattern);
+      if (emitBytecode || parser.needsBytecode()) {
+        noteRouting("CHOICE_BYTECODE");
+        return emitChoices(pattern, parser, ast);
+      }
       Map<String, Integer> nameMap = parser.getGroupNameMap();
       if (totalDeadlineExceeded()) {
         return fallbackOrThrow(pattern, totalDeadlineReason(), nameMap, options);

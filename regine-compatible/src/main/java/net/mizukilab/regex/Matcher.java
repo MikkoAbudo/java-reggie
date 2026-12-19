@@ -15,126 +15,198 @@
  */
 package net.mizukilab.regex;
 
-import java.util.Map;
-import java.util.Objects;
+import com.datadoghq.reggie.runtime.CompiledRegex.Operation;
+import com.datadoghq.reggie.runtime.RegexFrame;
+import java.util.*;
 import java.util.function.Function;
 import java.util.regex.MatchResult;
 import java.util.stream.Stream;
+import java.util.stream.StreamSupport;
 
-/**
- * A stateful, single-threaded match over one input. Match results use the JDK interface. Operations
- * that need the JDK's region, replacement or stream state share one JDK matcher.
- */
+/** One mutable match over a live input. */
 public abstract class Matcher implements MatchResult {
-  private Pattern pattern;
+  private Pattern source;
+  CharSequence input;
+  int from, to, previous = -1;
+  boolean transparent, anchoring = true;
+  private boolean hit, required;
+  private int last, first = -1, append;
+  int changes;
+  private RegexFrame result;
 
-  Matcher(Pattern pattern) {
-    this.pattern = pattern;
+  Matcher(Pattern pattern, CharSequence input) {
+    source = pattern;
+    this.input = input;
+    to = input.length();
   }
 
-  abstract java.util.regex.Matcher jdk();
+  abstract RegexFrame advance(Operation op, int start);
 
   public Pattern pattern() {
-    return pattern;
+    return source;
   }
 
   public Matcher usePattern(Pattern next) {
     if (next == null) throw new IllegalArgumentException("Pattern cannot be null");
-    jdk().usePattern(next.jdk);
-    pattern = next;
+    source = next;
+    result = null;
+    changes++;
     return this;
   }
 
-  public abstract boolean matches();
+  private boolean run(Operation op, int start) {
+    changes++;
+    result = advance(op, start);
+    boolean found = result.matched();
+    hit = result.hitEnd();
+    required = result.requireEnd();
+    first = found ? result.start(0) : -1;
+    if (found) last = result.end(0);
+    previous = last;
+    return found;
+  }
 
-  public abstract boolean find();
-
-  public abstract boolean find(int start);
+  public boolean matches() {
+    return run(Operation.MATCH, from);
+  }
 
   public boolean lookingAt() {
-    return jdk().lookingAt();
+    return run(Operation.LOOKING_AT, from);
+  }
+
+  public boolean find() {
+    int start = last == first ? last + 1 : last;
+    if (start > to) {
+      result = null;
+      return false;
+    }
+    return run(Operation.FIND, Math.max(start, from));
+  }
+
+  public boolean find(int start) {
+    if (start < 0 || start > input.length())
+      throw new IndexOutOfBoundsException("Illegal start index");
+    reset();
+    return run(Operation.FIND, start);
   }
 
   public Matcher reset() {
-    jdk().reset();
-    return this;
+    return region(0, input.length());
   }
 
   public Matcher reset(CharSequence input) {
-    jdk().reset(input);
+    this.input = Objects.requireNonNull(input);
+    return reset();
+  }
+
+  public Matcher region(int start, int end) {
+    Objects.checkFromToIndex(start, end, input.length());
+    from = start;
+    to = end;
+    first = previous = -1;
+    last = append = 0;
+    result = null;
+    changes++;
     return this;
   }
 
-  public MatchResult toMatchResult() {
-    return jdk().toMatchResult();
+  public int regionStart() {
+    return from;
+  }
+
+  public int regionEnd() {
+    return to;
+  }
+
+  public boolean hasTransparentBounds() {
+    return transparent;
+  }
+
+  public Matcher useTransparentBounds(boolean enabled) {
+    transparent = enabled;
+    return this;
+  }
+
+  public boolean hasAnchoringBounds() {
+    return anchoring;
+  }
+
+  public Matcher useAnchoringBounds(boolean enabled) {
+    anchoring = enabled;
+    return this;
+  }
+
+  public boolean hitEnd() {
+    return hit;
+  }
+
+  public boolean requireEnd() {
+    return required;
   }
 
   @Override
   public boolean hasMatch() {
-    return jdk().hasMatch();
+    return first >= 0;
   }
 
   @Override
   public Map<String, Integer> namedGroups() {
-    return pattern.namedGroups();
+    return pattern().namedGroups();
   }
 
   @Override
   public int groupCount() {
-    return jdk().groupCount();
+    return source.code.groupCount();
   }
 
-  private int groupIndex(String name) {
-    Objects.requireNonNull(name, "Group name");
+  private void check(int group) {
     if (!hasMatch()) throw new IllegalStateException("No match found");
-    Integer index = namedGroups().get(name);
-    if (index == null) throw new IllegalArgumentException("No group with name <" + name + ">");
-    return index;
+    if (group < 0 || group > groupCount()) throw new IndexOutOfBoundsException("No group " + group);
   }
 
   @Override
   public int start() {
-    return jdk().start();
-  }
-
-  @Override
-  public int start(int group) {
-    return jdk().start(group);
-  }
-
-  @Override
-  public int start(String name) {
-    return start(groupIndex(name));
+    check(0);
+    return first;
   }
 
   @Override
   public int end() {
-    return jdk().end();
+    check(0);
+    return last;
+  }
+
+  @Override
+  public int start(int group) {
+    check(group);
+    return result == null ? -1 : result.start(group);
   }
 
   @Override
   public int end(int group) {
-    return jdk().end(group);
-  }
-
-  @Override
-  public int end(String name) {
-    return end(groupIndex(name));
+    check(group);
+    return result == null ? -1 : result.end(group);
   }
 
   @Override
   public String group() {
-    return jdk().group();
+    return group(0);
   }
 
   @Override
   public String group(int group) {
-    return jdk().group(group);
+    int start = start(group);
+    return start < 0 ? null : input.subSequence(start, end(group)).toString();
   }
 
-  @Override
-  public String group(String name) {
-    return group(groupIndex(name));
+  public MatchResult toMatchResult() {
+    return new MatchSnapshot(this, input);
+  }
+
+  public Stream<MatchResult> results() {
+    var it = new MatchResults(this);
+    return StreamSupport.stream(
+        Spliterators.spliteratorUnknownSize(it, Spliterator.ORDERED | Spliterator.NONNULL), false);
   }
 
   public static String quoteReplacement(String s) {
@@ -142,84 +214,70 @@ public abstract class Matcher implements MatchResult {
   }
 
   public Matcher appendReplacement(StringBuilder out, String replacement) {
-    jdk().appendReplacement(out, replacement);
+    check(0);
+    String value = Replacement.expand(this, replacement);
+    out.append(input, append, start()).append(value);
+    append = end();
+    changes++;
+    return this;
+  }
+
+  public Matcher appendReplacement(StringBuffer out, String replacement) {
+    var b = new StringBuilder();
+    appendReplacement(b, replacement);
+    out.append(b);
     return this;
   }
 
   public StringBuilder appendTail(StringBuilder out) {
-    return jdk().appendTail(out);
-  }
-
-  public Matcher appendReplacement(StringBuffer out, String replacement) {
-    jdk().appendReplacement(out, replacement);
-    return this;
+    return out.append(input, append, input.length());
   }
 
   public StringBuffer appendTail(StringBuffer out) {
-    return jdk().appendTail(out);
+    return out.append(input, append, input.length());
   }
 
   public String replaceAll(String replacement) {
-    return jdk().replaceAll(replacement);
-  }
-
-  public String replaceAll(Function<MatchResult, String> replacement) {
-    return jdk().replaceAll(replacement);
+    return replace(m -> replacement, false);
   }
 
   public String replaceFirst(String replacement) {
-    return jdk().replaceFirst(replacement);
+    Objects.requireNonNull(replacement);
+    return replace(m -> replacement, true);
+  }
+
+  public String replaceAll(Function<MatchResult, String> replacement) {
+    return replace(replacement, false);
   }
 
   public String replaceFirst(Function<MatchResult, String> replacement) {
-    return jdk().replaceFirst(replacement);
+    return replace(replacement, true);
   }
 
-  public Stream<MatchResult> results() {
-    return jdk().results();
-  }
-
-  public Matcher region(int start, int end) {
-    jdk().region(start, end);
-    return this;
-  }
-
-  public int regionStart() {
-    return jdk().regionStart();
-  }
-
-  public int regionEnd() {
-    return jdk().regionEnd();
-  }
-
-  public boolean hasTransparentBounds() {
-    return jdk().hasTransparentBounds();
-  }
-
-  public Matcher useTransparentBounds(boolean enabled) {
-    jdk().useTransparentBounds(enabled);
-    return this;
-  }
-
-  public boolean hasAnchoringBounds() {
-    return jdk().hasAnchoringBounds();
-  }
-
-  public Matcher useAnchoringBounds(boolean enabled) {
-    jdk().useAnchoringBounds(enabled);
-    return this;
-  }
-
-  public boolean hitEnd() {
-    return jdk().hitEnd();
-  }
-
-  public boolean requireEnd() {
-    return jdk().requireEnd();
+  private String replace(Function<MatchResult, String> replacement, boolean once) {
+    Objects.requireNonNull(replacement);
+    reset();
+    var b = new StringBuilder();
+    while (find()) {
+      int version = changes;
+      String value = replacement.apply(this);
+      if (version != changes) throw new ConcurrentModificationException();
+      appendReplacement(b, value);
+      if (once) break;
+    }
+    return appendTail(b).toString();
   }
 
   @Override
   public String toString() {
-    return jdk().toString();
+    return "java.util.regex.Matcher[pattern="
+        + pattern()
+        + " region="
+        + regionStart()
+        + ","
+        + regionEnd()
+        + " lastmatch="
+        + (hasMatch() ? group() : "")
+        + "]";
   }
 }

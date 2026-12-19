@@ -15,16 +15,14 @@
  */
 package net.mizukilab.regex;
 
-import com.datadoghq.reggie.UnsupportedPatternException;
+import com.datadoghq.reggie.runtime.CompiledRegex;
 import java.io.Serializable;
+import java.util.ArrayList;
 import java.util.Map;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 
-/**
- * A Java 21 pattern shared by any number of independent matchers. Compilation checks the JDK syntax
- * and flags first, then selects Reggie when it can represent the expression.
- */
+/** Immutable Java 21 pattern backed by generated JVM bytecode. */
 public abstract class Pattern implements Serializable {
   private static final long serialVersionUID = 1L;
   public static final int UNIX_LINES = java.util.regex.Pattern.UNIX_LINES;
@@ -37,10 +35,16 @@ public abstract class Pattern implements Serializable {
   public static final int CANON_EQ = java.util.regex.Pattern.CANON_EQ;
   public static final int UNICODE_CHARACTER_CLASS = java.util.regex.Pattern.UNICODE_CHARACTER_CLASS;
 
-  final java.util.regex.Pattern jdk;
+  private final String expression;
+  private final int flags;
+  private final transient Map<String, Integer> names;
+  final transient CompiledRegex code;
 
-  Pattern(java.util.regex.Pattern jdk) {
-    this.jdk = jdk;
+  Pattern(java.util.regex.Pattern syntax, CompiledRegex code) {
+    expression = syntax.pattern();
+    flags = syntax.flags();
+    names = Map.copyOf(syntax.namedGroups());
+    this.code = code;
   }
 
   public static Pattern compile(String regex) {
@@ -49,18 +53,13 @@ public abstract class Pattern implements Serializable {
 
   /** Invalid expressions and unknown flag bits fail exactly where the JDK rejects them. */
   public static Pattern compile(String regex, int flags) {
-    var jdk = java.util.regex.Pattern.compile(regex, flags);
-    try {
-      return new ReggiePattern(jdk, flags);
-    } catch (UnsupportedPatternException unsupported) {
-      return new JdkPattern(jdk);
-    }
+    return ReggiePattern.compile(regex, flags);
   }
 
   public abstract Matcher matcher(CharSequence input);
 
   public String pattern() {
-    return jdk.pattern();
+    return expression;
   }
 
   @Override
@@ -69,7 +68,7 @@ public abstract class Pattern implements Serializable {
   }
 
   public int flags() {
-    return jdk.flags();
+    return flags;
   }
 
   public static boolean matches(String regex, CharSequence input) {
@@ -81,23 +80,41 @@ public abstract class Pattern implements Serializable {
   }
 
   public Map<String, Integer> namedGroups() {
-    return jdk.namedGroups();
+    return names;
   }
 
   public String[] split(CharSequence input, int limit) {
-    return jdk.split(input, limit);
+    return split(input, limit, false);
   }
 
   public String[] split(CharSequence input) {
-    return jdk.split(input);
+    return split(input, 0);
   }
 
   public String[] splitWithDelimiters(CharSequence input, int limit) {
-    return jdk.splitWithDelimiters(input, limit);
+    return split(input, limit, true);
+  }
+
+  private String[] split(CharSequence input, int limit, boolean delimiters) {
+    Matcher m = matcher(input);
+    var parts = new ArrayList<String>();
+    int last = 0, count = 0;
+    while ((limit <= 0 || count < limit - 1) && m.find()) {
+      if (last == 0 && m.end() == 0) continue;
+      parts.add(input.subSequence(last, m.start()).toString());
+      if (delimiters) parts.add(m.group());
+      last = m.end();
+      count++;
+    }
+    if (count == 0) return new String[] {input.toString()};
+    parts.add(input.subSequence(last, input.length()).toString());
+    if (limit == 0) while (!parts.isEmpty() && parts.getLast().isEmpty()) parts.removeLast();
+    return parts.toArray(String[]::new);
   }
 
   public Stream<String> splitAsStream(CharSequence input) {
-    return jdk.splitAsStream(input);
+    java.util.Objects.requireNonNull(input);
+    return Stream.of(input).flatMap(s -> java.util.Arrays.stream(split(s)));
   }
 
   public Predicate<String> asPredicate() {

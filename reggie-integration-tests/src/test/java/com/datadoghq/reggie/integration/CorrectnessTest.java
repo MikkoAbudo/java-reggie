@@ -15,10 +15,13 @@
  */
 package com.datadoghq.reggie.integration;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.datadoghq.reggie.Reggie;
+import com.datadoghq.reggie.ReggieOption;
+import com.datadoghq.reggie.ReggieOptions;
 import com.datadoghq.reggie.integration.testdata.*;
 import com.datadoghq.reggie.integration.validation.CaptureGroupValidator;
 import com.datadoghq.reggie.integration.validation.CorrectnessValidator;
@@ -134,6 +137,17 @@ public class CorrectnessTest {
         report.getPassRate() >= 0.93,
         "Should pass >=93% of PCRE capturing group tests, got: "
             + String.format("%.1f%%", report.getPassRate() * 100));
+  }
+
+  @Test
+  void testPcreBytecodeCaptures() throws Exception {
+    var tests =
+        new CaptureGroupTestLoader()
+            .load(getClass().getResourceAsStream("/testsuites/pcre/pcre-capturing-groups.txt"));
+    assertFalse(tests.isEmpty());
+    var options = ReggieOptions.builder().enable(ReggieOption.PCRE).build();
+    var report = new CaptureGroupValidator().validate(tests, options);
+    assertEquals(tests.size(), report.getPassed(), report::getSummary);
   }
 
   @Test

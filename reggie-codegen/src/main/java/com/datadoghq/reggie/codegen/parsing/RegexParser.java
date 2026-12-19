@@ -24,6 +24,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * Recursive descent parser for regex patterns. Converts pattern strings into AST.
@@ -36,6 +37,30 @@ public class RegexParser {
 
   // Highest group number PCRE2 accepts in a subroutine call
   private static final int MAX_GROUP_NUMBER = 65535;
+
+  private final boolean compiled;
+  private final boolean pcre;
+  private final int javaFlags;
+  private boolean needsBytecode;
+  private Set<String> resetNames;
+
+  public RegexParser() {
+    this(false, false, -1);
+  }
+
+  public RegexParser(boolean compiled, boolean pcre, int javaFlags) {
+    this.compiled = compiled;
+    this.pcre = pcre;
+    this.javaFlags = javaFlags;
+  }
+
+  public boolean needsBytecode() {
+    return needsBytecode;
+  }
+
+  public int groupCount() {
+    return groupCount;
+  }
 
   private String pattern;
   private int pos;
@@ -50,12 +75,18 @@ public class RegexParser {
     // Note: We don't validate with JDK Pattern.compile() because we support
     // additional syntax like (?#...) comments that JDK doesn't support
 
+    needsBytecode = false;
+    resetNames = null;
     this.pattern = removeQeQuoting(pattern);
     this.pos = 0;
     this.groupCount = 0;
     this.totalGroupCount = countCapturingGroups(this.pattern);
     this.groupNameMap = new HashMap<>();
     this.currentModifiers = new RegexModifiers();
+    if (javaFlags >= 0) {
+      for (var flag : RegexModifiers.Flag.values())
+        if ((javaFlags & flagBit(flag)) != 0) currentModifiers.add(flag);
+    }
     this.maxCalledGroup = 0;
     this.calledNames = null;
 
@@ -138,6 +169,11 @@ public class RegexParser {
   private RegexNode parseQuantified() throws ParseException {
     skipExtendedWhitespace(); // Skip whitespace before atom in extended mode
     RegexNode base = parseAtom();
+    if (base instanceof CompiledAtom a
+        && switch (a.kind()) {
+          case MARK, PRUNE, SKIP, THEN, COMMIT, FAIL -> true;
+          default -> false;
+        }) return base;
 
     if (!hasMore()) return base;
 
@@ -269,6 +305,11 @@ public class RegexParser {
     if (ch == '(') {
       return parseGroup();
     } else if (ch == '[') {
+      if (javaFlags >= 0) {
+        int start = pos;
+        pos = PatternLexer.skipClass(pattern, pos, currentModifiers.isExtended());
+        return atom(CompiledAtom.Kind.CLASS, pattern.substring(start, pos));
+      }
       return parseCharClass();
     } else if (ch == '\\') {
       return parseEscape();
@@ -276,6 +317,7 @@ public class RegexParser {
       return parseAnchor();
     } else if (ch == '.') {
       consume();
+      if (javaFlags >= 0) return atom(CompiledAtom.Kind.CLASS, ".");
       // . matches any character
       // In dotall mode (?s), . matches newline
       // In standard mode, . does NOT match newline (\n)
@@ -301,8 +343,53 @@ public class RegexParser {
     return ch == '*' || ch == '+' || ch == '?' || ch == '{' || ch == '}' || ch == '|' || ch == ')';
   }
 
+  private static int flagBit(RegexModifiers.Flag flag) {
+    return switch (flag) {
+      case CASE_INSENSITIVE -> Pattern.CASE_INSENSITIVE;
+      case MULTILINE -> Pattern.MULTILINE;
+      case DOTALL -> Pattern.DOTALL;
+      case EXTENDED -> Pattern.COMMENTS;
+      case UNICODE_CLASSES -> Pattern.UNICODE_CHARACTER_CLASS;
+      case UNICODE_CASE -> Pattern.UNICODE_CASE;
+      case UNIX_LINES -> Pattern.UNIX_LINES;
+    };
+  }
+
+  private CompiledAtom atom(CompiledAtom.Kind kind, String value) {
+    needsBytecode = true;
+    int flags = 0;
+    for (var flag : RegexModifiers.Flag.values())
+      if (currentModifiers.has(flag)) flags |= flagBit(flag);
+    return new CompiledAtom(kind, value, flags);
+  }
+
+  private RegexNode parseVerb() throws ParseException {
+    consume('*');
+    int end = pattern.indexOf(')', pos);
+    if (end < 0) throw new ParseException("Unclosed control verb at " + pos);
+    String body = pattern.substring(pos, end);
+    pos = end + 1;
+    int colon = body.indexOf(':');
+    String name = colon < 0 ? body : body.substring(0, colon);
+    String label = colon < 0 ? "" : body.substring(colon + 1);
+    var kind =
+        switch (name) {
+          case "MARK", "" -> CompiledAtom.Kind.MARK;
+          case "PRUNE" -> CompiledAtom.Kind.PRUNE;
+          case "THEN" -> CompiledAtom.Kind.THEN;
+          case "SKIP" -> CompiledAtom.Kind.SKIP;
+          case "FAIL", "F" -> CompiledAtom.Kind.FAIL;
+          case "COMMIT" -> CompiledAtom.Kind.COMMIT;
+          default -> throw new ParseException("Unknown control verb: " + name);
+        };
+    if (kind == CompiledAtom.Kind.MARK && label.isEmpty())
+      throw new ParseException("MARK requires a name");
+    return atom(kind, label);
+  }
+
   private RegexNode parseGroup() throws ParseException {
     consume('(');
+    if (peek() == '*') return parseVerb();
 
     boolean capturing = true;
     int groupNum = 0;
@@ -343,6 +430,9 @@ public class RegexParser {
       } else if (peek() == '(') {
         // Conditional: (?(1)yes|no) or (?(name)yes|no)
         return parseConditional();
+      } else if ((peek() == '-' || peek() == '+') && Character.isDigit(peekNext())) {
+        needsBytecode = true;
+        return parseNumberedConstruct();
       } else if (isModifierChar(peek())) {
         // Inline modifiers: (?i), (?-i), (?i:...), (?im), etc.
         return parseModifierGroup();
@@ -375,10 +465,15 @@ public class RegexParser {
       groupNum = ++groupCount;
       // Register named group if present
       if (groupName != null) {
-        if (groupNameMap.containsKey(groupName)) {
-          throw new ParseException("Duplicate group name: " + groupName);
+        Integer previous = groupNameMap.putIfAbsent(groupName, groupNum);
+        if (previous != null) {
+          if (previous == groupNum) {
+            if (resetNames == null) resetNames = new HashSet<>();
+            resetNames.add(groupName);
+          } else if (resetNames == null || !resetNames.contains(groupName))
+            throw new ParseException("Duplicate group name: " + groupName);
+          needsBytecode = true;
         }
-        groupNameMap.put(groupName, groupNum);
       }
     }
 
@@ -738,11 +833,66 @@ public class RegexParser {
     }
   }
 
+  private RegexNode compiledEscape(char ch) throws ParseException {
+    if (ch == 'X') return atom(CompiledAtom.Kind.GRAPHEME, "");
+    if (ch == 'G') return atom(CompiledAtom.Kind.PREVIOUS, "");
+    if (ch == 'b' && pattern.startsWith("{g}", pos)) {
+      pos += 3;
+      return atom(CompiledAtom.Kind.BOUNDARY, "");
+    }
+    if (ch == 'b' || ch == 'B')
+      return atom(ch == 'b' ? CompiledAtom.Kind.WORD : CompiledAtom.Kind.NON_WORD, "");
+    if (ch == 'Z') return atom(CompiledAtom.Kind.FINAL_END, "");
+    if (javaFlags < 0) return null;
+    if ("dDsSwWhHvV".indexOf(ch) >= 0) return atom(CompiledAtom.Kind.CLASS, "\\" + ch);
+    if (ch == 'p' || ch == 'P') {
+      int from = pos - 2;
+      if (peek() == '{') parseUnicodeName();
+      else consume();
+      return atom(CompiledAtom.Kind.CLASS, pattern.substring(from, pos));
+    }
+    if (ch == 'u') {
+      char first = parseUnicodeEscape();
+      if (Character.isHighSurrogate(first) && pattern.startsWith("\\u", pos)) {
+        int second = pos;
+        pos += 2;
+        char low = parseUnicodeEscape();
+        if (Character.isLowSurrogate(low)) return atom(CompiledAtom.Kind.POINT, "" + first + low);
+        pos = second;
+      }
+      return literalNode(first);
+    }
+    if (ch == 'N')
+      return atom(
+          CompiledAtom.Kind.POINT,
+          new String(Character.toChars(Character.codePointOf(parseUnicodeName()))));
+    if (ch == 'x' && peek() == '{') {
+      int end = pattern.indexOf('}', ++pos);
+      int cp = Integer.parseInt(pattern, pos, end, 16);
+      pos = end + 1;
+      return atom(CompiledAtom.Kind.POINT, Character.toString(cp));
+    }
+    return null;
+  }
+
+  private int referenceFlags() {
+    if (!currentModifiers.isCaseInsensitive()) return 0;
+    return javaFlags < 0
+            || currentModifiers.has(RegexModifiers.Flag.UNICODE_CASE)
+            || currentModifiers.has(RegexModifiers.Flag.UNICODE_CLASSES)
+        ? Pattern.UNICODE_CASE | Pattern.CASE_INSENSITIVE
+        : Pattern.CASE_INSENSITIVE;
+  }
+
   private RegexNode parseEscape() throws ParseException {
     consume('\\');
     char ch = consume();
 
     boolean unicode = currentModifiers.has(RegexModifiers.Flag.UNICODE_CLASSES);
+    if (compiled) {
+      RegexNode special = compiledEscape(ch);
+      if (special != null) return special;
+    }
     switch (ch) {
       case 'd':
         return new CharClassNode(unicode ? CharSet.UNICODE_CLASSES_DIGIT : CharSet.DIGIT, false);
@@ -836,6 +986,16 @@ public class RegexParser {
         // one group is backref \1 followed by literal '0'.
         {
           int refNum = ch - '0';
+          if (pcre && ch <= '7' && hasMore() && peek() >= '0' && peek() <= '9') {
+            int n = refNum;
+            for (int i = pos;
+                i < pattern.length() && Character.isDigit(pattern.charAt(i)) && n <= groupCount;
+                i++) n = n * 10 + pattern.charAt(i) - '0';
+            if (n > groupCount) {
+              pos--;
+              return parseOctalEscapeInternal();
+            }
+          }
           while (hasMore() && peek() >= '0' && peek() <= '9') {
             int next = refNum * 10 + (peek() - '0');
             if (next > groupCount) break;
@@ -846,7 +1006,7 @@ public class RegexParser {
             // A group that does not exist is never set, so the reference never matches.
             return new CharClassNode(CharSet.fromRanges(new ArrayList<>()), false);
           }
-          return new BackreferenceNode(refNum);
+          return new BackreferenceNode(refNum, null, referenceFlags());
         }
       case 'k':
         // Named backreference: \k<name> or \k'name'
@@ -929,8 +1089,8 @@ public class RegexParser {
 
   /**
    * Parse a Unicode escape {@code \}{@code uhhhh} (the '\' and 'u' have already been consumed):
-   * exactly four hex digits, as in java.util.regex. Surrogate values are rejected because
-   * java.util.regex pairs them into a supplementary code point, which Reggie does not support.
+   * exactly four hex digits, as in java.util.regex. Only the Java bytecode path pairs surrogate
+   * escapes into supplementary code points.
    */
   private char parseUnicodeEscape() throws ParseException {
     int value = 0;
@@ -942,7 +1102,7 @@ public class RegexParser {
       value = value * 16 + digit;
       consume();
     }
-    if (Character.isSurrogate((char) value)) {
+    if (javaFlags < 0 && Character.isSurrogate((char) value)) {
       throw new UnsupportedPatternException(
           "Surrogate Unicode escape \\u" + Integer.toHexString(value) + " is not supported");
     }
@@ -1082,7 +1242,7 @@ public class RegexParser {
           "Reference to undefined group name '" + name + "' at position " + pos);
     }
 
-    return new BackreferenceNode(groupNum, name);
+    return new BackreferenceNode(groupNum, name, referenceFlags());
   }
 
   /**
@@ -1140,12 +1300,13 @@ public class RegexParser {
             "Reference to undefined group name '" + name + "' at position " + pos);
       }
 
-      return new BackreferenceNode(groupNum, name);
+      return new BackreferenceNode(groupNum, name, referenceFlags());
     }
   }
 
   private RegexNode parseAnchor() throws ParseException {
     char ch = consume();
+    if (compiled) return atom(ch == '^' ? CompiledAtom.Kind.START : CompiledAtom.Kind.END, "");
     boolean isMultiline = currentModifiers.isMultiline();
 
     if (ch == '^') {
@@ -1176,6 +1337,12 @@ public class RegexParser {
   }
 
   private RegexNode literalNode(char ch) throws ParseException {
+    if (javaFlags >= 0) {
+      if (Character.isHighSurrogate(ch) && hasMore() && Character.isLowSurrogate(peek()))
+        return atom(CompiledAtom.Kind.POINT, "" + ch + consume());
+      if (currentModifiers.isCaseInsensitive())
+        return atom(CompiledAtom.Kind.POINT, Character.toString(ch));
+    }
     if (currentModifiers.isCaseInsensitive() && Character.isLetter(ch)) {
       checkUnicodeCaseFold();
       char lower = Character.toLowerCase(ch);
@@ -1205,7 +1372,7 @@ public class RegexParser {
     currentModifiers = savedModifiers;
 
     // Check for nested assertions (not supported initially)
-    if (containsAssertions(subPattern)) {
+    if (!compiled && !needsBytecode && containsAssertions(subPattern)) {
       throw new UnsupportedPatternException("Nested assertions are not supported");
     }
 
@@ -1238,13 +1405,14 @@ public class RegexParser {
     currentModifiers = savedModifiers;
 
     // Check for nested assertions
-    if (containsAssertions(subPattern)) {
+    if (!compiled && !needsBytecode && containsAssertions(subPattern)) {
       throw new UnsupportedPatternException("Nested assertions are not supported");
     }
 
     consume(')');
     AssertionNode.Type type =
         positive ? AssertionNode.Type.POSITIVE_LOOKBEHIND : AssertionNode.Type.NEGATIVE_LOOKBEHIND;
+    if (compiled || needsBytecode) return new AssertionNode(type, subPattern, -1);
     int width = computeFixedWidth(subPattern);
     if (width >= 0) return new AssertionNode(type, subPattern, width);
 
@@ -1544,7 +1712,14 @@ public class RegexParser {
 
   /** Checks if the character is a valid modifier flag (i, m, s, x, -) */
   private boolean isModifierChar(char c) {
-    return c == 'i' || c == 'm' || c == 's' || c == 'x' || c == 'U' || c == 'u' || c == '-';
+    return (javaFlags >= 0 && c == 'd')
+        || c == 'i'
+        || c == 'm'
+        || c == 's'
+        || c == 'x'
+        || c == 'U'
+        || c == 'u'
+        || c == '-';
   }
 
   /** Parses (?#...) comment - consumes everything until ) */
@@ -1659,7 +1834,7 @@ public class RegexParser {
    * Parse constructs starting with (?digit... This is always a subroutine call: (?1), (?2), etc.
    */
   private RegexNode parseNumberedConstruct() throws ParseException {
-    // Parse the number
+    char sign = peek() == '+' || peek() == '-' ? consume() : 0;
     int number = 0;
     while (hasMore() && Character.isDigit(peek())) {
       number = number * 10 + (consume() - '0');
@@ -1669,6 +1844,12 @@ public class RegexParser {
     }
 
     consume(')');
+    if (sign != 0) {
+      if (number == 0) throw new ParseException("Relative call cannot be zero");
+      number = sign == '+' ? groupCount + number : groupCount - number + 1;
+      if (number <= 0 || number > MAX_GROUP_NUMBER)
+        throw new ParseException("Relative subroutine call out of range");
+    }
     maxCalledGroup = Math.max(maxCalledGroup, number);
     return new SubroutineNode(number);
   }

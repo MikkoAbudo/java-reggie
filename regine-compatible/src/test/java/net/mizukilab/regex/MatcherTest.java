@@ -23,43 +23,39 @@ import org.junit.jupiter.api.Test;
 
 class MatcherTest {
   @Test
-  void bothEnginesSupportTheSameCaptureLoop() {
+  void captureLoop() {
     String regex = "(?<name>[a-z]+):(\\d+)(!)?";
-    for (Pattern pattern :
-        List.of(
-            JdkPattern.compile(regex, Pattern.CASE_INSENSITIVE),
-            ReggiePattern.compile(regex, Pattern.CASE_INSENSITIVE))) {
-      Matcher m = pattern.matcher("Player:123 abc:6!");
-      assertSame(pattern, m.pattern());
-      assertFalse(m.hasMatch());
-      assertEquals(3, m.groupCount());
-      assertThrows(IllegalStateException.class, m::group);
-      assertTrue(m.find());
-      assertEquals("Player", m.group("name"));
-      assertEquals("123", m.group(2));
-      assertNull(m.group(3));
-      assertEquals(-1, m.start(3));
-      assertEquals(-1, m.end(3));
-      assertEquals(0, m.start("name"));
-      assertEquals(6, m.end("name"));
-      assertThrows(IllegalArgumentException.class, () -> m.group("missing"));
-      assertThrows(IndexOutOfBoundsException.class, () -> m.start(4));
-      assertTrue(m.find());
-      assertEquals("abc:6!", m.group());
-      assertEquals(11, m.start());
-      assertEquals(17, m.end());
-      assertFalse(m.find());
-      assertThrows(IllegalStateException.class, m::start);
-      assertTrue(m.find(1));
-      assertEquals(1, m.start());
-      assertThrows(IndexOutOfBoundsException.class, () -> m.find(-1));
-      assertTrue(m.reset("test:42").matches());
-      assertEquals("test", m.group(1));
-    }
+    Pattern pattern = Pattern.compile(regex, Pattern.CASE_INSENSITIVE);
+    Matcher m = pattern.matcher("Player:123 abc:6!");
+    assertSame(pattern, m.pattern());
+    assertFalse(m.hasMatch());
+    assertEquals(3, m.groupCount());
+    assertThrows(IllegalStateException.class, m::group);
+    assertTrue(m.find());
+    assertEquals("Player", m.group("name"));
+    assertEquals("123", m.group(2));
+    assertNull(m.group(3));
+    assertEquals(-1, m.start(3));
+    assertEquals(-1, m.end(3));
+    assertEquals(0, m.start("name"));
+    assertEquals(6, m.end("name"));
+    assertThrows(IllegalArgumentException.class, () -> m.group("missing"));
+    assertThrows(IndexOutOfBoundsException.class, () -> m.start(4));
+    assertTrue(m.find());
+    assertEquals("abc:6!", m.group());
+    assertEquals(11, m.start());
+    assertEquals(17, m.end());
+    assertFalse(m.find());
+    assertThrows(IllegalStateException.class, m::start);
+    assertTrue(m.find(1));
+    assertEquals(1, m.start());
+    assertThrows(IndexOutOfBoundsException.class, () -> m.find(-1));
+    assertTrue(m.reset("test:42").matches());
+    assertEquals("test", m.group(1));
   }
 
   @Test
-  void switchingToJdkKeepsSearchPositionAndSnapshot() {
+  void switchingPatternsKeepsSearchPositionAndSnapshot() {
     Matcher m = ReggiePattern.compile("(?<word>[a-z]+)").matcher("a ab xyz");
     assertTrue(m.find(1));
     MatchResult snapshot = m.toMatchResult();
@@ -68,12 +64,30 @@ class MatcherTest {
     assertEquals(2, snapshot.start());
     assertTrue(m.reset().lookingAt());
     assertEquals("a", m.group());
-    Pattern next = JdkPattern.compile("b");
+    Pattern next = Pattern.compile("a|b");
     assertSame(m, m.usePattern(next));
     assertSame(next, m.pattern());
+    assertTrue(m.hasMatch());
+    assertEquals(0, m.start());
+    assertEquals(-1, m.start(0));
+    assertNull(m.group());
     assertTrue(m.find());
+    assertEquals(2, m.start());
+    assertTrue(m.usePattern(Pattern.compile("\\Gb")).find());
     assertEquals(3, m.start());
     assertThrows(IllegalArgumentException.class, () -> m.usePattern(null));
+  }
+
+  @Test
+  void switchingPatternsPreservesRegionAndAnchors() {
+    var m = Pattern.compile("a").matcher("xaab").region(1, 3);
+    assertTrue(m.find());
+    m.usePattern(Pattern.compile("^a|\\G(?<=a)a|b"));
+    assertTrue(m.find());
+    assertEquals(2, m.start());
+    assertFalse(m.find());
+    assertTrue(m.lookingAt());
+    assertEquals(1, m.start());
   }
 
   @Test

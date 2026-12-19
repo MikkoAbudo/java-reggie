@@ -68,14 +68,14 @@ class PatternTest {
     assertThrows(PatternSyntaxException.class, () -> Pattern.compile("(?R)"));
     assertThrows(IllegalArgumentException.class, () -> Pattern.compile("x", -1));
     assertThrows(NullPointerException.class, () -> Pattern.compile(null));
-    assertThrows(UnsupportedPatternException.class, () -> ReggiePattern.compile("\\X"));
-    assertTrue(JdkPattern.matches("\\X", "😀"));
+    assertTrue(ReggiePattern.compile("\\X").matcher("😀").matches());
+    assertThrows(UnsupportedPatternException.class, () -> Pattern.compile("é", Pattern.CANON_EQ));
   }
 
   @Test
   void javaOnlyPatternsKeepTheirOriginalFlagsAndSyntax() {
     Pattern comments = Pattern.compile("a # ignore", Pattern.COMMENTS);
-    assertInstanceOf(JdkPattern.class, comments);
+    assertInstanceOf(ReggiePattern.class, comments);
     assertTrue(comments.matcher("a").matches());
     assertEquals(Pattern.COMMENTS, comments.flags());
     assertEquals("a # ignore", comments.toString());
@@ -88,6 +88,28 @@ class PatternTest {
             .matcher("K")
             .matches());
     assertTrue(Pattern.compile(".").matcher("😀").matches());
+    assertTrue(Pattern.compile("\\uD83D\\uDE00+").matcher("😀😀").matches());
+  }
+
+  @Test
+  void longLiteralFitsInOneGeneratedMethod() {
+    String text = "ab".repeat(6000);
+    assertTrue(Pattern.compile(text, Pattern.LITERAL).matcher(text).matches());
+  }
+
+  @Test
+  void usesBytecodeForLiveInputsAndStatefulOperations() {
+    var p = assertInstanceOf(ReggiePattern.class, Pattern.compile("(?<=x)(?<item>\\X)"));
+    assertTrue(p.code.getClass().isHidden());
+    var input = new StringBuilder("x😀xa");
+    var m = assertInstanceOf(ReggieMatcher.class, p.matcher(input));
+    m.region(1, 3).useTransparentBounds(true);
+    assertTrue(m.find());
+    assertEquals("😀", m.group("item"));
+    assertEquals("x[😀]x[a]", m.replaceAll("[${item}]"));
+    assertEquals(
+        List.of("😀", "a"), m.reset().results().map(java.util.regex.MatchResult::group).toList());
+    assertSame(p, m.pattern());
   }
 
   @Test
@@ -102,19 +124,18 @@ class PatternTest {
   }
 
   @Test
-  void serializedPatternRebuildsItsOwnEngine() throws Exception {
-    for (Pattern original :
-        List.of(ReggiePattern.compile("(?i)abc"), JdkPattern.compile("(?i)abc"))) {
-      var bytes = new ByteArrayOutputStream();
-      try (var out = new ObjectOutputStream(bytes)) {
-        out.writeObject(original);
-      }
-      try (var in = new ObjectInputStream(new ByteArrayInputStream(bytes.toByteArray()))) {
-        Pattern copy = (Pattern) in.readObject();
-        assertEquals(original.getClass(), copy.getClass());
-        assertEquals(original.flags(), copy.flags());
-        assertTrue(copy.matcher("ABC").matches());
-      }
+  void serializedPatternRebuildsBytecode() throws Exception {
+    Pattern original = Pattern.compile("(?i)(?<word>abc)");
+    var bytes = new ByteArrayOutputStream();
+    try (var out = new ObjectOutputStream(bytes)) {
+      out.writeObject(original);
+    }
+    try (var in = new ObjectInputStream(new ByteArrayInputStream(bytes.toByteArray()))) {
+      Pattern copy = (Pattern) in.readObject();
+      assertEquals(original.getClass(), copy.getClass());
+      assertEquals(original.flags(), copy.flags());
+      assertEquals(original.namedGroups(), copy.namedGroups());
+      assertTrue(copy.matcher("ABC").matches());
     }
   }
 

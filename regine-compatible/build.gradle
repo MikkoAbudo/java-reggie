@@ -2,7 +2,7 @@ plugins {
     id 'java-library'
 }
 
-description = 'Java 21 Pattern and Matcher APIs backed by Reggie or java.util.regex'
+description = 'Java 21 Pattern and Matcher APIs backed by generated Reggie bytecode'
 
 dependencies {
     api project(':reggie-runtime')

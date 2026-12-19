@@ -196,17 +196,13 @@ public class RegexPatternProcessor extends AbstractProcessor {
         Diagnostic.Kind.NOTE,
         "Generating bytecode for matcher " + matcherClassName + " for pattern: " + pattern);
 
-    // Determine whether ALLOW_JDK_FALLBACK is set in options()
-    boolean allowJdkFallback = false;
-    for (ReggieOption opt : annotation.options()) {
-      if (opt == ReggieOption.ALLOW_JDK_FALLBACK) {
-        allowJdkFallback = true;
-        break;
-      }
-    }
-
+    var options = Arrays.asList(annotation.options());
+    boolean pcre = options.contains(ReggieOption.PCRE);
+    boolean choices = pcre || options.contains(ReggieOption.BYTECODE);
+    boolean allowJdkFallback = !choices && options.contains(ReggieOption.ALLOW_JDK_FALLBACK);
     ReggieMatcherBytecodeGenerator generator =
         new ReggieMatcherBytecodeGenerator(packageName, matcherClassName, pattern);
+    if (choices) generator.generateChoices(pcre);
     ReggieMatcherBytecodeGenerator.Realization realization;
     try {
       realization = generator.resolveRealization(allowJdkFallback);
@@ -235,6 +231,15 @@ public class RegexPatternProcessor extends AbstractProcessor {
       return null;
     }
 
+    if (realization == ReggieMatcherBytecodeGenerator.Realization.CHOICE_BYTECODE) {
+      byte[] bytes = generator.generate();
+      FileObject classFile =
+          processingEnv.getFiler().createClassFile(packageName + "." + matcherClassName);
+      try (OutputStream os = classFile.openOutputStream()) {
+        os.write(bytes);
+      }
+      return ImplClassBytecodeGenerator.MethodInfo.native_(methodName, matcherClassName);
+    }
     byte[] bytecode = null;
     if (realization == ReggieMatcherBytecodeGenerator.Realization.NATIVE) {
       try {

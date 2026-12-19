@@ -16,6 +16,8 @@
 package com.datadoghq.reggie.integration.validation;
 
 import com.datadoghq.reggie.Reggie;
+import com.datadoghq.reggie.ReggieOption;
+import com.datadoghq.reggie.ReggieOptions;
 import com.datadoghq.reggie.integration.testdata.CaptureGroupTest;
 import com.datadoghq.reggie.integration.testdata.GroupCapture;
 import com.datadoghq.reggie.runtime.MatchResult;
@@ -26,17 +28,21 @@ import java.util.List;
 public class CaptureGroupValidator {
 
   public ValidationReport validate(List<CaptureGroupTest> tests) {
+    return validate(tests, ReggieOptions.DEFAULT);
+  }
+
+  public ValidationReport validate(List<CaptureGroupTest> tests, ReggieOptions options) {
     ValidationReport report = new ValidationReport();
 
     for (CaptureGroupTest test : tests) {
-      if (!test.isSupported()) {
+      if (!options.has(ReggieOption.PCRE) && !test.isSupported()) {
         report.addSkip(null, "Unsupported features: " + test.features());
         continue;
       }
 
       try {
         // Compile pattern with Reggie
-        ReggieMatcher matcher = Reggie.compile(test.pattern());
+        ReggieMatcher matcher = Reggie.compile(test.pattern(), options);
 
         // Find match
         MatchResult result = matcher.findMatch(test.input());

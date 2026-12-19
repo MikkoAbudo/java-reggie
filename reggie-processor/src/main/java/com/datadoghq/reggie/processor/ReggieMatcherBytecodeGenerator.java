@@ -42,6 +42,7 @@ import com.datadoghq.reggie.codegen.codegen.BackreferenceBytecodeGenerator;
 import com.datadoghq.reggie.codegen.codegen.BitParallelGlushkovBytecodeGenerator;
 import com.datadoghq.reggie.codegen.codegen.BitStateBytecodeGenerator;
 import com.datadoghq.reggie.codegen.codegen.BoundedQuantifierBytecodeGenerator;
+import com.datadoghq.reggie.codegen.codegen.ChoiceBytecodeGenerator;
 import com.datadoghq.reggie.codegen.codegen.ConcatGreedyGroupBytecodeGenerator;
 import com.datadoghq.reggie.codegen.codegen.ConcatQuantifiedGroupsBytecodeGenerator;
 import com.datadoghq.reggie.codegen.codegen.CountingGlushkovBytecodeGenerator;
@@ -82,6 +83,12 @@ public class ReggieMatcherBytecodeGenerator {
 
   private final String className;
   private final String pattern;
+  private boolean choices, pcre;
+
+  void generateChoices(boolean pcre) {
+    this.choices = true;
+    this.pcre = pcre;
+  }
 
   // The strategy selected for this pattern, recorded by generate() so callers (the annotation
   // processor) can classify the JDK dependency and emit the compile-time hybrid warning.
@@ -103,6 +110,7 @@ public class ReggieMatcherBytecodeGenerator {
   /** How a {@code @RegexPattern} method should be realized. */
   public enum Realization {
     NATIVE,
+    CHOICE_BYTECODE,
     /**
      * Two generated classes, a captureless DFA half and an NFA half; see {@link #generateHybrid}.
      */
@@ -171,8 +179,9 @@ public class ReggieMatcherBytecodeGenerator {
   }
 
   private Realization resolve(boolean allowJdkFallback, boolean oneWayRoute) throws Exception {
-    RegexParser parser = new RegexParser();
+    RegexParser parser = new RegexParser(choices, pcre, -1);
     RegexNode ast = parser.parse(pattern);
+    if (choices || parser.needsBytecode()) return Realization.CHOICE_BYTECODE;
     int groupCount = GroupCounter.count(pattern);
     // As in RuntimeCompiler: the analysis of a context-free pattern (subroutine, conditional,
     // branch reset) needs no NFA.
@@ -409,8 +418,11 @@ public class ReggieMatcherBytecodeGenerator {
    */
   public byte[] generate() throws Exception {
     // 1. Parse pattern to AST
-    RegexParser parser = new RegexParser();
+    RegexParser parser = new RegexParser(choices, pcre, -1);
     RegexNode ast = parser.parse(pattern);
+    if (choices || parser.needsBytecode())
+      return new ChoiceBytecodeGenerator(className, parser.groupCount(), parser.getGroupNameMap())
+          .generate(ast, pattern);
     Map<String, Integer> nameMap = parser.getGroupNameMap();
 
     // 2. Build NFA using Thompson construction (greedy, lazyAware=false).

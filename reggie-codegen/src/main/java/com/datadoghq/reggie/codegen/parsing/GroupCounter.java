@@ -80,6 +80,12 @@ public final class GroupCounter {
           depth--;
         }
       } else if (c == '(' && i + 1 < pattern.length()) {
+        if (pattern.charAt(i + 1) == '*') {
+          int end = pattern.indexOf(')', i + 2);
+          if (end < 0) return count;
+          i = end;
+          continue;
+        }
         int flagsEnd = comments.open(pattern, i);
         if (flagsEnd != i) {
           i = flagsEnd;

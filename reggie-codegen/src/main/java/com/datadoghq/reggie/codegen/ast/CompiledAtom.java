@@ -13,33 +13,31 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package net.mizukilab.regex;
+package com.datadoghq.reggie.codegen.ast;
 
-final class JdkMatcher extends Matcher {
-  private final java.util.regex.Matcher matcher;
-
-  JdkMatcher(Pattern pattern, CharSequence input) {
-    super(pattern);
-    matcher = pattern.jdk.matcher(input);
+/** Operations that need the generated matcher's search position or choice stack. */
+public record CompiledAtom(Kind kind, String value, int flags) implements RegexNode {
+  public enum Kind {
+    MARK,
+    PRUNE,
+    SKIP,
+    THEN,
+    FAIL,
+    COMMIT,
+    GRAPHEME,
+    BOUNDARY,
+    PREVIOUS,
+    WORD,
+    NON_WORD,
+    CLASS,
+    POINT,
+    START,
+    END,
+    FINAL_END
   }
 
   @Override
-  java.util.regex.Matcher jdk() {
-    return matcher;
-  }
-
-  @Override
-  public boolean matches() {
-    return matcher.matches();
-  }
-
-  @Override
-  public boolean find() {
-    return matcher.find();
-  }
-
-  @Override
-  public boolean find(int start) {
-    return matcher.find(start);
+  public <T> T accept(RegexVisitor<T> visitor) {
+    throw new UnsupportedOperationException(kind + " needs the bytecode matcher");
   }
 }

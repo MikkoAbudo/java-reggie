@@ -19,6 +19,7 @@ package com.datadoghq.reggie.codegen.ast;
 public final class BackreferenceNode implements RegexNode {
 
   public final int groupNumber;
+  public final int flags;
   public final String name; // null for numbered backreferences
 
   public BackreferenceNode(int groupNumber) {
@@ -26,6 +27,11 @@ public final class BackreferenceNode implements RegexNode {
   }
 
   public BackreferenceNode(int groupNumber, String name) {
+    this(groupNumber, name, 0);
+  }
+
+  public BackreferenceNode(int groupNumber, String name, int flags) {
+    this.flags = flags;
     this.groupNumber = groupNumber;
     this.name = name;
   }
