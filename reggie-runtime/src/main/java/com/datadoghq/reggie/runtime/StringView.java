@@ -15,26 +15,16 @@
  */
 package com.datadoghq.reggie.runtime;
 
-import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
+import java.lang.reflect.Field;
+import java.nio.ByteOrder;
+import sun.misc.Unsafe;
 
-/**
- * View over a String with optimized access patterns.
- *
- * <p>Supports three modes: 1. Zero-copy (best): Direct access to String internals via MethodHandles
- * (requires --add-opens) 2. Copy-based: Copies byte array, enables SWAR operations (good fallback)
- * 3. charAt-based: Delegates to String.charAt() (minimal overhead for short strings)
- *
- * <p>Mode selection is pattern-dependent: - charAt mode: Early-bailout patterns (^abc), short
- * expected scan depth - Copy mode: SWAR-friendly patterns ([0-9a-fA-F]+), high scan depth -
- * Zero-copy mode: When available (requires --add-opens java.base/java.lang=ALL-UNNAMED)
- *
- * <p>Feature can be disabled via system property: reggie.stringview.enabled=false
- */
+/** Reads strings through their backing array when available, a copy, or String.charAt(). */
 public final class StringView {
-  private static final MethodHandle STRING_VALUE_GETTER;
-  private static final MethodHandle STRING_CODER_GETTER;
-  private static final boolean ZERO_COPY_AVAILABLE;
+  private static final RawString RAW;
+  private static final VarHandle VALUE;
   private static final byte LATIN1 = 0;
   private static final byte UTF16 = 1;
 
@@ -45,36 +35,56 @@ public final class StringView {
     CHAR_AT // Delegates to String.charAt()
   }
 
-  static {
-    boolean zeroCopyAvailable = false;
-    MethodHandle valueGetter = null;
-    MethodHandle coderGetter = null;
-
-    if (Boolean.parseBoolean(System.getProperty("reggie.stringview.enabled", "true"))) {
-      try {
-        MethodHandles.Lookup lookup =
-            MethodHandles.privateLookupIn(String.class, MethodHandles.lookup());
-
-        // Access String.value (byte[] since Java 9)
-        valueGetter = lookup.findGetter(String.class, "value", byte[].class);
-
-        // Access String.coder (byte: LATIN1=0, UTF16=1)
-        coderGetter = lookup.findGetter(String.class, "coder", byte.class);
-
-        zeroCopyAvailable = true;
-      } catch (Exception e) {
-        // MethodHandles failed - will use copy-based or charAt fallback
-        // This is expected when --add-opens is not specified
-      }
+  // Keep Unsafe optional on restricted JVMs. Only read String.value; never write into it.
+  private record RawString(Unsafe unsafe, long offset) {
+    static RawString open() throws ReflectiveOperationException {
+      Field value = String.class.getDeclaredField("value");
+      if (value.getType() != byte[].class) return null;
+      Field field = Unsafe.class.getDeclaredField("theUnsafe");
+      if (!field.trySetAccessible()) return null;
+      Unsafe unsafe = (Unsafe) field.get(null);
+      long offset = unsafe.objectFieldOffset(value);
+      // A JVM may allow field offsets but deny memory access.
+      unsafe.getObject("", offset);
+      return new RawString(unsafe, offset);
     }
 
-    ZERO_COPY_AVAILABLE = zeroCopyAvailable;
-    STRING_VALUE_GETTER = valueGetter;
-    STRING_CODER_GETTER = coderGetter;
+    byte[] read(String input) {
+      return (byte[]) unsafe.getObject(input, offset);
+    }
+  }
+
+  static {
+    RawString raw = null;
+    VarHandle value = null;
+    if (Boolean.parseBoolean(System.getProperty("reggie.stringview.enabled", "true"))
+        && ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN) {
+      if (Boolean.getBoolean("reggie.unsafe.enabled")) {
+        try {
+          raw = RawString.open();
+        } catch (ReflectiveOperationException
+            | SecurityException
+            | UnsupportedOperationException
+            | NoClassDefFoundError unavailable) {
+          // Try the opened java.lang package instead.
+        }
+      }
+      if (raw == null) {
+        try {
+          value =
+              MethodHandles.privateLookupIn(String.class, MethodHandles.lookup())
+                  .findVarHandle(String.class, "value", byte[].class);
+        } catch (ReflectiveOperationException | SecurityException unavailable) {
+          // Without --add-opens the caller can still scan with charAt or a copy.
+        }
+      }
+    }
+    RAW = raw;
+    VALUE = value;
   }
 
   private final Mode mode;
-  private final byte[] bytes; // null for CHAR_AT mode
+  final byte[] bytes; // Read-only for package scans. Null for CHAR_AT.
   private final byte coder; // coder value
   private final int offset; // byte offset in array
   private final int length; // character length
@@ -89,18 +99,11 @@ public final class StringView {
       return null;
     }
 
-    // Try zero-copy first
-    if (ZERO_COPY_AVAILABLE) {
-      try {
-        byte[] bytes = (byte[]) STRING_VALUE_GETTER.invoke(str);
-        byte coder = (byte) STRING_CODER_GETTER.invoke(str);
-        return new StringView(Mode.ZERO_COPY, bytes, coder, 0, str.length(), null);
-      } catch (Throwable e) {
-        // Fall through to copy-based
-      }
+    if (isZeroCopyAvailable()) {
+      byte[] bytes = RAW != null ? RAW.read(str) : (byte[]) VALUE.get(str);
+      byte coder = bytes.length == str.length() ? LATIN1 : UTF16;
+      return new StringView(Mode.ZERO_COPY, bytes, coder, 0, str.length(), null);
     }
-
-    // Fallback to copy-based mode
     return ofWithCopy(str);
   }
 
@@ -143,9 +146,9 @@ public final class StringView {
     }
   }
 
-  /** Check if zero-copy mode is available (requires --add-opens). */
+  /** Check if zero-copy mode is available through Unsafe or an opened java.lang package. */
   public static boolean isZeroCopyAvailable() {
-    return ZERO_COPY_AVAILABLE;
+    return RAW != null || VALUE != null;
   }
 
   /** Check if a string can be represented as Latin-1 (all chars < 256). */
@@ -185,7 +188,7 @@ public final class StringView {
       return (char) (bytes[offset + index] & 0xFF);
     } else {
       // UTF-16: 2 bytes per character (little-endian)
-      int byteIndex = (offset + index) << 1;
+      int byteIndex = offset + (index << 1);
       return (char) (((bytes[byteIndex + 1] & 0xFF) << 8) | (bytes[byteIndex] & 0xFF));
     }
   }
@@ -205,14 +208,9 @@ public final class StringView {
     return coder == UTF16;
   }
 
-  /**
-   * Get direct access to underlying byte array. Only valid for array-based modes (ZERO_COPY,
-   * COPIED). Returns null for CHAR_AT mode.
-   *
-   * <p>WARNING: Caller must check isLatin1() and mode before using.
-   */
+  /** Returns the bytes, copying a String-owned array so callers cannot mutate the String. */
   public byte[] getBytes() {
-    return bytes;
+    return mode == Mode.ZERO_COPY ? bytes.clone() : bytes;
   }
 
   /** Get byte offset in the underlying array. Only meaningful for array-based modes. */

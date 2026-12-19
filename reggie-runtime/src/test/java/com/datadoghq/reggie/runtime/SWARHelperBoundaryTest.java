@@ -28,6 +28,22 @@ class SWARHelperBoundaryTest {
   // ── findNextHexPosition ────────────────────────────────────────────────────
 
   @Test
+  void latin1ScanBoundaries() {
+    for (int i = 0; i <= 130; i++) {
+      String input = "0" + "ÿ".repeat(i) + "7" + "x".repeat(130 - i);
+      assertEquals(i + 1, SWARHelper.findNextInRange(input, 1, 132, '0', '9'));
+      assertEquals(i + 1, SWARHelper.findNextNotInRange(input, 1, 132, 126, 255));
+      assertEquals(i + 1, SWARHelper.findNextByte(input, 1, 132, '7'));
+      assertEquals(i + 1, SWARHelper.findNextHexPosition(input, 1, 132));
+      assertEquals(-1, SWARHelper.findNextInRange(input, 1, i + 1, '0', '9'));
+    }
+    String original = new String(new char[] {'a', 'b'});
+    StringView.of(original).getBytes()[0] = 'z';
+    assertEquals("ab", original);
+    assertEquals("Ωx", StringView.of("你Ωx").slice(1, 3).toString());
+  }
+
+  @Test
   void hexPositionFromIndexAtLen() {
     assertEquals(-1, SWARHelper.findNextHexPosition("abc", 3, 3));
   }

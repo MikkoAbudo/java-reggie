@@ -30,6 +30,40 @@ public class UnicodePropertyEscapeTest {
   }
 
   @Test
+  void scriptsBlocksAndNames() {
+    for (String pattern :
+        new String[] {
+          "\\p{Script=Greek}+",
+          "(?U)\\p{sc=Grek}+",
+          "[\\p{IsGreek}_]+",
+          "\\P{IsLatin}+",
+          "\\p{InGreek}+",
+          "\\p{blk=Basic_Latin}+",
+          "\\N{GREEK CAPITAL LETTER OMEGA}",
+          "[\\N{LATIN CAPITAL LETTER A}]+"
+        }) {
+      var jdk = java.util.regex.Pattern.compile(pattern);
+      ReggieMatcher matcher = Reggie.compile(pattern);
+      for (String input : new String[] {"", "Ωβ", "Ж", "漢字", "AA", "x_Ωβ1", "Ω", ";"}) {
+        assertEquals(jdk.matcher(input).matches(), matcher.matches(input), pattern + input);
+        var expected = jdk.matcher(input);
+        MatchResult actual = matcher.findMatch(input);
+        assertEquals(
+            expected.find() ? expected.group() : null,
+            actual == null ? null : actual.group(),
+            pattern + input);
+      }
+    }
+    assertTrue(Reggie.compile("\\p{Name=GREEK CAPITAL LETTER OMEGA}").matches("Ω"));
+    assertFalse(Reggie.compile("[\\P{Name=LATIN CAPITAL LETTER A}]").matches("A"));
+    for (String pattern :
+        new String[] {"\\p{sc=NoSuchScript}", "\\p{Name=NO SUCH NAME}", "\\N{GRINNING FACE}"}) {
+      assertThrows(
+          com.datadoghq.reggie.UnsupportedPatternException.class, () -> Reggie.compile(pattern));
+    }
+  }
+
+  @Test
   void testLetterCategory() {
     ReggieMatcher m = Reggie.compile("\\p{L}+");
     assertNotNull(m.match("hello"), "ASCII letters should match \\p{L}");

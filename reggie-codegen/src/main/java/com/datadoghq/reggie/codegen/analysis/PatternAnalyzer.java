@@ -102,6 +102,22 @@ public class PatternAnalyzer {
    * when a group exit is ambiguous (see {@link #hasGroupExitBesideInsideThread}), for both routes.
    */
   private boolean declinesDfaCaptureRoute(DFA dfa, int stateCount) {
+    // A greedy prefix can start the same multi-part capture at several offsets, e.g.
+    // .+([0].) on "100-". One start tag cannot represent both live candidates.
+    if (ast instanceof ConcatNode concat) {
+      for (int i = 1; i < concat.children.size(); i++) {
+        if (concat.children.get(i - 1) instanceof QuantifierNode prefix
+            && prefix.greedy
+            && prefix.min != prefix.max
+            && concat.children.get(i) instanceof GroupNode group
+            && group.capturing
+            && group.child instanceof ConcatNode body) {
+          CharSet repeated = getNodeCharSet(prefix.child);
+          CharSet first = getSuffixFirstCharSetSkippingNullable(body, 0);
+          if (repeated != null && first != null && repeated.intersects(first)) return true;
+        }
+      }
+    }
     boolean decline =
         nfa != null
             && hasGroupEntryBesidePastThread(dfa, nfa, stateCount < DFA_UNROLLED_STATE_LIMIT);
@@ -1043,11 +1059,9 @@ public class PatternAnalyzer {
         constructor.setLeftmostFirst(capturelessPriorityRetry);
         DFA dfa = constructor.buildDFAWithAssertions(nfa);
 
-        // Success! Assertions are simple literals, use DFA.
-        // However, when a lookahead appears inside a capturing group, the DFA path
-        // uses match(substring) for group extraction which breaks lookaheads that
-        // need to inspect characters beyond the match boundary. Route to NFA instead.
-        if (hasLookaheadInsideCapturingGroup(ast)) {
+        // A capture may inspect beyond the matched substring. A repeat must evaluate the
+        // assertion on entry to each iteration, not when accepting the preceding iteration.
+        if (lookaheadNeedsBacktracking(ast, false)) {
           return new MatchingStrategyResult(
               MatchingStrategy.OPTIMIZED_NFA_WITH_LOOKAROUND,
               null,
@@ -1330,6 +1344,16 @@ public class PatternAnalyzer {
             requiredLiterals);
       }
       // B6: if suffix is non-empty, fall through to OPTIMIZED_NFA_WITH_BACKREFS below.
+
+      // The specialized capture scans start at the longest split, even for lazy groups.
+      if (hasNonGreedyQuantifiers(ast)) {
+        return new MatchingStrategyResult(
+            MatchingStrategy.OPTIMIZED_NFA_WITH_BACKREFS,
+            null,
+            null,
+            false,
+            java.util.Collections.emptySet());
+      }
 
       // Try to detect a structurally-pinned backreference boundary: the group's content charset
       // is disjoint from what follows it, so there is only one candidate boundary - no retry
@@ -2083,6 +2107,12 @@ public class PatternAnalyzer {
         // assertions at every position and gives correct JDK-compatible results. (Was
         // OPTIMIZED_NFA — it miscompiles mid-alternation consumer-then-^ into a global
         // start anchor; see the capturing-path sibling above for the measured divergence.)
+        return new MatchingStrategyResult(
+            MatchingStrategy.PIKEVM_CAPTURE, null, null, false, requiredLiterals);
+      }
+      // Narrowing a leading $ to line terminators loses the final-position check. A
+      // nullable alternative must win at an interior newline instead of consuming it.
+      if (hasNullableAlternationBranch(ast) && hasEndAnchorLeadingInAlternationBranch(ast)) {
         return new MatchingStrategyResult(
             MatchingStrategy.PIKEVM_CAPTURE, null, null, false, requiredLiterals);
       }
@@ -3131,41 +3161,36 @@ public class PatternAnalyzer {
     return node.accept(detector);
   }
 
-  // DFA path uses match(substring) for group extraction, cutting lookahead context at the boundary.
-  private boolean hasLookaheadInsideCapturingGroup(RegexNode node) {
-    return hasLookaheadInsideCapturingGroupHelper(node, false);
-  }
-
-  private boolean hasLookaheadInsideCapturingGroupHelper(RegexNode node, boolean insideCapturing) {
+  private boolean lookaheadNeedsBacktracking(RegexNode node, boolean insideCaptureOrRepeat) {
     if (node instanceof AssertionNode) {
       AssertionNode a = (AssertionNode) node;
       // Only positive/negative lookaheads matter (not lookbehinds)
       if ((a.type == AssertionNode.Type.POSITIVE_LOOKAHEAD
               || a.type == AssertionNode.Type.NEGATIVE_LOOKAHEAD)
-          && insideCapturing) {
+          && insideCaptureOrRepeat) {
         return true;
       }
-      return hasLookaheadInsideCapturingGroupHelper(a.subPattern, insideCapturing);
+      return lookaheadNeedsBacktracking(a.subPattern, insideCaptureOrRepeat);
     }
     if (node instanceof GroupNode) {
       GroupNode g = (GroupNode) node;
-      boolean nowInCapturing = insideCapturing || g.capturing;
-      return hasLookaheadInsideCapturingGroupHelper(g.child, nowInCapturing);
+      boolean nowInCapturing = insideCaptureOrRepeat || g.capturing;
+      return lookaheadNeedsBacktracking(g.child, nowInCapturing);
     }
     if (node instanceof ConcatNode) {
       for (RegexNode child : ((ConcatNode) node).children) {
-        if (hasLookaheadInsideCapturingGroupHelper(child, insideCapturing)) return true;
+        if (lookaheadNeedsBacktracking(child, insideCaptureOrRepeat)) return true;
       }
       return false;
     }
     if (node instanceof AlternationNode) {
       for (RegexNode alt : ((AlternationNode) node).alternatives) {
-        if (hasLookaheadInsideCapturingGroupHelper(alt, insideCapturing)) return true;
+        if (lookaheadNeedsBacktracking(alt, insideCaptureOrRepeat)) return true;
       }
       return false;
     }
     if (node instanceof QuantifierNode) {
-      return hasLookaheadInsideCapturingGroupHelper(((QuantifierNode) node).child, insideCapturing);
+      return lookaheadNeedsBacktracking(((QuantifierNode) node).child, true);
     }
     return false;
   }
@@ -10076,6 +10101,8 @@ public class PatternAnalyzer {
 
       for (RegexNode child : concat.children) {
         if (child instanceof AnchorNode) {
+          // A start anchor after the repeat must still be checked at its actual position.
+          if (foundQuant != null) return null;
           // Skip ^ and \A — callers see them through nfa.requiresStartAnchor().
           // END-type anchors ($, \Z, \z) and a multiline ^ make the pattern impossible to match
           // at some positions; the specialized generators are unaware of them, so bail out.

@@ -15,22 +15,16 @@
  */
 package com.datadoghq.reggie.runtime;
 
-import java.lang.reflect.Field;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.nio.ByteOrder;
-import sun.misc.Unsafe;
 
-/**
- * SWAR (SIMD Within A Register) utilities for fast string scanning. Uses 64-bit operations to
- * process 8 bytes simultaneously.
- *
- * <p>Only effective for Latin-1 (single-byte) strings. UTF-16 strings fall back to scalar
- * operations.
- */
+/** Latin-1 scans using full vectors when available and 8-byte words for shorter runs. */
 public final class SWARUtils {
-  private static final Unsafe UNSAFE;
-  private static final long BYTE_ARRAY_BASE_OFFSET;
-  private static final boolean IS_LITTLE_ENDIAN =
-      ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN;
+  private static final VarHandle WORD =
+      MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.nativeOrder());
+  private static final boolean VECTOR =
+      ModuleLayer.boot().findModule("jdk.incubator.vector").isPresent();
 
   // SWAR magic constants for zero-byte detection
   private static final long SWAR_0x01 = 0x0101010101010101L;
@@ -40,17 +34,6 @@ public final class SWARUtils {
   // Feature flag: can be disabled via system property
   private static final boolean SWAR_ENABLED =
       Boolean.parseBoolean(System.getProperty("reggie.swar.enabled", "true"));
-
-  static {
-    try {
-      Field f = Unsafe.class.getDeclaredField("theUnsafe");
-      f.setAccessible(true);
-      UNSAFE = (Unsafe) f.get(null);
-      BYTE_ARRAY_BASE_OFFSET = UNSAFE.arrayBaseOffset(byte[].class);
-    } catch (Exception e) {
-      throw new ExceptionInInitializerError("Failed to initialize Unsafe: " + e);
-    }
-  }
 
   private SWARUtils() {
     // Utility class
@@ -63,7 +46,7 @@ public final class SWARUtils {
 
   /** Load 8 bytes from byte array as a long value. Requires: offset + 8 <= array.length */
   static long getLong(byte[] array, int offset) {
-    return UNSAFE.getLong(array, BYTE_ARRAY_BASE_OFFSET + offset);
+    return (long) WORD.get(array, offset);
   }
 
   /**
@@ -80,11 +63,15 @@ public final class SWARUtils {
       return findFirstByteScalar(bytes, start, end, target);
     }
 
+    if (VECTOR && end - start >= 64) {
+      return Latin1Vector.findRange(bytes, start, end, target, target, false);
+    }
+
     int pos = start;
     long targetBroadcast = SWAR_0x01 * (target & 0xFF);
 
     // Process 8 bytes at a time
-    while (pos + 8 <= end) {
+    while (pos <= end - 8) {
       long chunk = getLong(bytes, pos);
 
       // XOR: matching bytes become 0x00
@@ -139,10 +126,14 @@ public final class SWARUtils {
       return findFirstHexDigitScalar(bytes, start, end);
     }
 
+    if (VECTOR && end - start >= 64) {
+      return Latin1Vector.findHex(bytes, start, end);
+    }
+
     int pos = start;
 
     // Process 8 bytes at a time
-    while (pos + 8 <= end) {
+    while (pos <= end - 8) {
       long chunk = getLong(bytes, pos);
 
       if (containsHexDigit(chunk)) {
@@ -210,7 +201,7 @@ public final class SWARUtils {
   }
 
   /** Scalar fallback for finding first hex digit. */
-  private static int findFirstHexDigitScalar(byte[] bytes, int start, int end) {
+  static int findFirstHexDigitScalar(byte[] bytes, int start, int end) {
     for (int i = start; i < end; i++) {
       byte b = bytes[i];
       if (isHexDigit(b)) {
@@ -251,14 +242,18 @@ public final class SWARUtils {
    * @return index of first byte in range, or -1 if not found
    */
   public static int findFirstInRange(byte[] bytes, int start, int end, char low, char high) {
-    if (!SWAR_ENABLED || end - start < 8) {
+    if (!SWAR_ENABLED || end - start < 8 || high > 255 || low > high) {
       return findFirstInRangeScalar(bytes, start, end, low, high);
+    }
+
+    if (VECTOR && end - start >= 64) {
+      return Latin1Vector.findRange(bytes, start, end, (byte) low, (byte) high, false);
     }
 
     int pos = start;
 
     // Process 8 bytes at a time (carry-safe range mask, see rangeMask)
-    while (pos + 8 <= end) {
+    while (pos <= end - 8) {
       long chunk = getLong(bytes, pos);
 
       long inRange = rangeMask(chunk, low & 0xFF, high & 0xFF);
@@ -312,7 +307,7 @@ public final class SWARUtils {
     long broadcast4 = SWAR_0x01 * (target4 & 0xFF);
 
     // Process 8 bytes at a time
-    while (pos + 8 <= end) {
+    while (pos <= end - 8) {
       long chunk = getLong(bytes, pos);
 
       // Check each target using XOR + zero-byte detection
@@ -371,14 +366,18 @@ public final class SWARUtils {
    * @return index of first byte not in range, or -1 if not found
    */
   public static int findFirstNotInRange(byte[] bytes, int start, int end, char low, char high) {
-    if (!SWAR_ENABLED || end - start < 8) {
+    if (!SWAR_ENABLED || end - start < 8 || high > 255 || low > high) {
       return findFirstNotInRangeScalar(bytes, start, end, low, high);
+    }
+
+    if (VECTOR && end - start >= 64) {
+      return Latin1Vector.findRange(bytes, start, end, (byte) low, (byte) high, true);
     }
 
     int pos = start;
 
     // Process 8 bytes at a time (carry-safe range mask, see rangeMask)
-    while (pos + 8 <= end) {
+    while (pos <= end - 8) {
       long chunk = getLong(bytes, pos);
 
       long notInRange = ~rangeMask(chunk, low & 0xFF, high & 0xFF) & SWAR_0x80;
@@ -430,7 +429,7 @@ public final class SWARUtils {
     int rangeCount = ranges.length / 2;
 
     // Process 8 bytes at a time (carry-safe range masks, see rangeMask)
-    while (pos + 8 <= end) {
+    while (pos <= end - 8) {
       long chunk = getLong(bytes, pos);
 
       long matchAny = 0;

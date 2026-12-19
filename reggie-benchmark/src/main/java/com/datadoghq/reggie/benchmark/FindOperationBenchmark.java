@@ -18,6 +18,7 @@ package com.datadoghq.reggie.benchmark;
 import static com.datadoghq.reggie.benchmark.BenchmarkPatterns.*;
 
 import com.datadoghq.reggie.Reggie;
+import com.datadoghq.reggie.runtime.ReggieMatcher;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import org.openjdk.jmh.annotations.*;
@@ -38,6 +39,9 @@ public class FindOperationBenchmark {
   private Pattern jdkPhone;
   private Pattern jdkEmail;
   private Pattern jdkDigits;
+  private ReggieMatcher digitScan;
+  private static final String DIGIT_SCAN_MISS = "x".repeat(4096);
+  private static final String DIGIT_SCAN_LATE = DIGIT_SCAN_MISS + "7";
   private Pattern jdkLiteral;
 
   // RE2J patterns
@@ -68,6 +72,7 @@ public class FindOperationBenchmark {
     jdkPhone = Pattern.compile(PHONE);
     jdkEmail = Pattern.compile(EMAIL);
     jdkDigits = Pattern.compile(DIGITS);
+    digitScan = Reggie.compile("(\\d+)");
     jdkLiteral = Pattern.compile(LITERAL_HELLO);
 
     // RE2J patterns
@@ -142,6 +147,16 @@ public class FindOperationBenchmark {
   }
 
   // ===== Digits Pattern Benchmarks =====
+
+  @Benchmark
+  public int reggieDigitScanMiss() {
+    return digitScan.findFrom(DIGIT_SCAN_MISS, 0);
+  }
+
+  @Benchmark
+  public int reggieDigitScanLate() {
+    return digitScan.findFrom(DIGIT_SCAN_LATE, 0);
+  }
 
   @Benchmark
   public boolean reggieDigitsFind() {

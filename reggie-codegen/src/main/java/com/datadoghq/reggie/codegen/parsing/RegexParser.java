@@ -624,7 +624,7 @@ public class RegexParser {
       case 'p':
       case 'P':
         pos += 2;
-        CharSet property = foldClassLeaf(parseUnicodeCategoryRanges(false));
+        CharSet property = foldClassLeaf(parseUnicodeProperty());
         return e == 'P' ? property.complement() : property;
       default:
         return null;
@@ -646,34 +646,6 @@ public class RegexParser {
   private char classPeek() {
     skipExtendedWhitespace();
     return hasMore() ? pattern.charAt(pos) : 0;
-  }
-
-  /**
-   * Parse a Unicode property category from {Name} (the '\p' or '\P' has already been consumed) and
-   * return the effective CharSet, applying negation when {@code negated} is true. Used when inside
-   * a character class.
-   */
-  private CharSet parseUnicodeCategoryRanges(boolean negated) throws ParseException {
-    if (!hasMore() || peek() != '{') {
-      throw new ParseException("Expected '{' after \\p/\\P in character class at position " + pos);
-    }
-    consume('{');
-    StringBuilder name = new StringBuilder();
-    while (hasMore() && peek() != '}') {
-      name.append(consume());
-    }
-    if (!hasMore()) {
-      throw new ParseException("Unclosed \\p{...} in character class at position " + pos);
-    }
-    consume('}');
-    String category = name.toString();
-    CharSet cs =
-        CharSet.ofUnicodeCategory(
-            category, currentModifiers.has(RegexModifiers.Flag.UNICODE_CLASSES));
-    if (cs == null) {
-      throw new UnsupportedPatternException("Unsupported Unicode property: \\p{" + category + "}");
-    }
-    return negated ? cs.complement() : cs;
   }
 
   private CharSet getCharSetForEscape(char escapeChar) {
@@ -744,6 +716,8 @@ public class RegexParser {
           return parseCharFromHexEscape();
         case 'u':
           return parseUnicodeEscape();
+        case 'N':
+          return parseNamedCharacter();
         case '0':
           return parseOctalAfterZero();
         case '1':
@@ -844,6 +818,8 @@ public class RegexParser {
         return parseHexEscape();
       case 'u':
         return literalNode(parseUnicodeEscape());
+      case 'N':
+        return literalNode(parseNamedCharacter());
       case '0':
         return literalNode(parseOctalAfterZero());
       case '1':
@@ -879,40 +855,41 @@ public class RegexParser {
         // PCRE backreference: \g{N}, \g{-N}, or \g{name}
         return parseGBackreference();
       case 'p':
-        return parseUnicodeProperty(false);
       case 'P':
-        return parseUnicodeProperty(true);
+        return new CharClassNode(parseUnicodeProperty(), ch == 'P');
       default:
         // Escaped literal (e.g., \., \*, \+)
         return literalNode(ch);
     }
   }
 
-  /**
-   * Parse \p{Category} or \P{Category} (negated). The leading '\' and 'p'/'P' have already been
-   * consumed.
-   */
-  private RegexNode parseUnicodeProperty(boolean negated) throws ParseException {
-    if (!hasMore() || peek() != '{') {
-      throw new ParseException("Expected '{' after \\p/\\P at position " + pos);
-    }
+  private String parseUnicodeName() throws ParseException {
     consume('{');
-    StringBuilder name = new StringBuilder();
-    while (hasMore() && peek() != '}') {
-      name.append(consume());
-    }
-    if (!hasMore()) {
-      throw new ParseException("Unclosed \\p{...} at position " + pos);
-    }
+    int start = pos;
+    while (hasMore() && peek() != '}') consume();
+    if (!hasMore()) throw new ParseException("Unclosed Unicode escape at position " + start);
+    String name = pattern.substring(start, pos);
     consume('}');
-    String category = name.toString();
+    return name;
+  }
+
+  private char parseNamedCharacter() throws ParseException {
+    String name = parseUnicodeName();
+    CharSet chars = CharSet.ofUnicodeCategory("Name=" + name);
+    if (chars == null)
+      throw new UnsupportedPatternException("Unknown or non-BMP character: " + name);
+    return chars.getSingleChar();
+  }
+
+  private CharSet parseUnicodeProperty() throws ParseException {
+    String category = parseUnicodeName();
     CharSet cs =
         CharSet.ofUnicodeCategory(
             category, currentModifiers.has(RegexModifiers.Flag.UNICODE_CLASSES));
     if (cs == null) {
       throw new UnsupportedPatternException("Unsupported Unicode property: \\p{" + category + "}");
     }
-    return new CharClassNode(cs, negated);
+    return cs;
   }
 
   /**
@@ -1253,6 +1230,7 @@ public class RegexParser {
     // Save modifiers - inline modifiers inside assertion shouldn't affect rest of pattern
     RegexModifiers savedModifiers = currentModifiers;
 
+    int groupsBefore = groupCount;
     // Parse sub-pattern
     RegexNode subPattern = parseAlternation();
 
@@ -1264,19 +1242,25 @@ public class RegexParser {
       throw new UnsupportedPatternException("Nested assertions are not supported");
     }
 
-    // CRITICAL: Validate fixed-width
-    int width = computeFixedWidth(subPattern);
-    if (width == -1) {
-      throw new UnsupportedPatternException(
-          "Lookbehind assertions must be fixed-width (no *, +, ?, {n,m})");
-    }
-
     consume(')');
-
     AssertionNode.Type type =
         positive ? AssertionNode.Type.POSITIVE_LOOKBEHIND : AssertionNode.Type.NEGATIVE_LOOKBEHIND;
+    int width = computeFixedWidth(subPattern);
+    if (width >= 0) return new AssertionNode(type, subPattern, width);
 
-    return new AssertionNode(type, subPattern, width);
+    // Each branch has its own window. Without captures the order of successful branches is
+    // unobservable. A negative lookbehind must reject a match of any branch.
+    if (groupsBefore == groupCount && subPattern instanceof AlternationNode alternatives) {
+      List<RegexNode> checks = new ArrayList<>();
+      for (RegexNode branch : alternatives.alternatives) {
+        int length = computeFixedWidth(branch);
+        if (length < 0)
+          throw new UnsupportedPatternException("Lookbehind branch must be fixed-width");
+        checks.add(new AssertionNode(type, branch, length));
+      }
+      return positive ? new AlternationNode(checks) : new ConcatNode(checks);
+    }
+    throw new UnsupportedPatternException("Lookbehind assertions must be fixed-width");
   }
 
   private boolean containsAssertions(RegexNode node) {
@@ -1358,7 +1342,7 @@ public class RegexParser {
   private static class FixedWidthCalculator implements RegexVisitor<Integer> {
     @Override
     public Integer visitLiteral(LiteralNode node) {
-      return 1;
+      return node instanceof EpsilonNode ? 0 : 1;
     }
 
     @Override

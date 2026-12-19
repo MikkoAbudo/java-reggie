@@ -61,6 +61,16 @@ public class DivergenceFamilyDifferentialTest {
 
   static List<Family> families() {
     return List.of(
+        new Family("overlapping-prefix", ".+([0].)", List.of("100-", "100a", "x00")),
+        new Family("overlapping-repeat", "[^-]{3,}([b-c]+.)", List.of("bc0cc1", "00cc0cb-ba\na0-")),
+        new Family("start-after-repeat", "(0)+^", List.of("0", "a00", "")),
+        new Family("end-before-consumer", "$[^1].|.*.{0}", List.of("\na", "x\ny", "\r\n")),
+        new Family("empty-backref-repeat", "(-*|[0-a])(\\1)*|0*", List.of("1\n\nac", "----", "")),
+        new Family("bounded-backref-repeat", "(a*)(\\1){0,3}", List.of("", "aaa", "b")),
+        new Family("lookbehind-alternatives", "(?<=ab|c)x", List.of("xabx", "cx", "xbx", "x")),
+        new Family(
+            "negative-lookbehind-alternatives", "(?<!ab|c)x", List.of("abx", "cx", "xbx", "x")),
+        new Family("lazy-backref", "(a+?)\\1", List.of("aaaa", "a", "baa")),
         // Family 1: greedy unbounded prefix overlapping the backref capture group.
         // Routing: BACKREF_BACKTRACK. The fault: the prefix consumed the backref group's
         // content without backtracking into it.

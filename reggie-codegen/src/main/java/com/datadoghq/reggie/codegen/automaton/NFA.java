@@ -388,6 +388,7 @@ public final class NFA {
       // Backref group: patterns differing only in referenced group number must not share
       // a structural-cache entry (e.g. (a)(b)\1 vs (a)(b)\2).
       hash = mult * hash + (state.backrefCheck != null ? state.backrefCheck + 1 : 0);
+      hash = mult * hash + (state.requireNonEmptyBackref ? 1 : 0);
 
       // Lookbehind width: patterns with different fixed-width lookbehind windows generate
       // different bytecode (the width is pushed as a literal constant in the assertion check).
@@ -434,6 +435,7 @@ public final class NFA {
 
     // For backreferences
     public Integer backrefCheck = null; // check backreference N
+    public boolean requireNonEmptyBackref; // optional repeated capture of a backreference
 
     // For anchors
     public AnchorType anchor = null;

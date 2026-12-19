@@ -64,6 +64,15 @@ java {
     }
 }
 
+// Only Latin1Vector links the incubating API. Consumers need the module only to opt in.
+tasks.named('compileJava') {
+    options.compilerArgs += ['--add-modules', 'jdk.incubator.vector']
+}
+
+tasks.withType(Javadoc).configureEach {
+    options.addStringOption('-add-modules', 'jdk.incubator.vector')
+}
+
 tasks.named('test') {
     useJUnitPlatform()
     // JDK's own java.util.regex engine recurses per repetition when matching large quantified

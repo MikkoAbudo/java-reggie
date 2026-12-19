@@ -18,8 +18,6 @@ package com.datadoghq.reggie.runtime;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.datadoghq.reggie.Reggie;
-import com.datadoghq.reggie.ReggieOptions;
-import com.datadoghq.reggie.UnsupportedPatternException;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.BeforeEach;
@@ -42,13 +40,6 @@ import org.junit.jupiter.api.Test;
  * |------|--------------------------|-----------------|-----------------------------------------------|
  * | A6   | (a)\1|b                  | NEEDS-RND       | NFA bypass path = capture-ambiguity; per-state|
  * |      |                          |                 | group arrays needed (issue #38 Cat B)         |
- * | B5   | (a+?)\1                  | NEEDS-RND       | Lazy quantifier requires shortest-match       |
- * |      |                          |                 | semantics. Pattern routes native via          |
- * |      |                          |                 | VARIABLE_CAPTURE_BACKREF (guard gap: B5 only  |
- * |      |                          |                 | gates RECURSIVE_DESCENT and                   |
- * |      |                          |                 | OPTIMIZED_NFA_WITH_BACKREFS) but produces     |
- * |      |                          |                 | greedy spans — fix requires lazy-aware        |
- * |      |                          |                 | backtracking in VARIABLE_CAPTURE_BACKREF      |
  * | B6   | (a)|(b)\1                | NEEDS-RND       | Cross-alt backref needs per-state group arrays|
  * |      |                          |                 | to distinguish which branch captured group N  |
  * | B7   | (a?)\1                   | FIXABLE-NOW     | Parallel NFA shared group array issue; a      |
@@ -75,14 +66,6 @@ import org.junit.jupiter.api.Test;
  * |      |                          |                 | zero-length capture and last-iteration        |
  * |      |                          |                 | tracking — both unsolved sub-problems         |
  * </pre>
- *
- * <p>Summary: 2 FIXABLE-NOW (B7, B12), 6 NEEDS-RND (A6, B5, B6, B9, B13, B14), 1 KEEP-PERMANENT (B8
- * — dead-code guard).
- *
- * <p>Spike finding: B5 {@code (a+?)\1} routes native today via VARIABLE_CAPTURE_BACKREF (the lazy
- * guard only covers RECURSIVE_DESCENT and OPTIMIZED_NFA_WITH_BACKREFS). The
- * VARIABLE_CAPTURE_BACKREF engine applies greedy semantics, producing wrong spans for lazy inputs.
- * The B5 test below therefore asserts JDK agreement (which fails) rather than fallback detection.
  */
 class BackrefEngineGapsTest {
 
@@ -120,46 +103,14 @@ class BackrefEngineGapsTest {
 
   // ── B5: lazy quantifier + backref ─────────────────────────────────────────────────────────────
 
-  /**
-   * B5: {@code (a+?)\1} — lazy quantifier inside the capturing group. The {@code hasLazyQuantifier}
-   * guard in FallbackPatternDetector only gates {@code RECURSIVE_DESCENT} and {@code
-   * OPTIMIZED_NFA_WITH_BACKREFS}. This pattern currently routes native via {@code
-   * VARIABLE_CAPTURE_BACKREF}, which applies greedy semantics and produces wrong spans: on {@code
-   * "aaaa"} reggie returns {@code end=4, group(1)="aa"} while JDK returns {@code end=2,
-   * group(1)="a"}. The fix requires either extending the hasLazyQuantifier guard to cover
-   * VARIABLE_CAPTURE_BACKREF (forcing fallback) or implementing lazy-aware backtracking in that
-   * engine. Classification: NEEDS-RND.
-   */
   @Test
-  @Disabled("B5: lazy backref in VARIABLE_CAPTURE_BACKREF produces greedy spans — NEEDS-RND")
   void b5_lazyQuantifierWithBackref() {
-    // Note: this pattern routes NATIVE (not fallback) today — assertFalse would pass.
-    // The failure is in JDK agreement: reggie picks greedy match, JDK picks lazy match.
-    ReggieMatcher m = Reggie.compile("(a+?)\\1");
-    assertFalse(
-        m instanceof JavaRegexFallbackMatcher,
-        "B5: (a+?)\\1 already routes native — this assertion would pass");
-
-    // JDK agreement: lazy semantics require shortest match; reggie returns greedy spans
-    MatchResult r = m.findMatch("aaaa");
-    assertNotNull(r, "B5: (a+?)\\1 must return a match result for 'aaaa'");
-    assertEquals(
-        2, r.end(), "B5: lazy match must end at 2 (group 'a' + backref 'a'); reggie returns 4");
-    assertEquals("a", r.group(1), "B5: group 1 must be 'a' (lazy shortest); reggie returns 'aa'");
-  }
-
-  /** B5 guard active: lazy backref now throws instead of silently giving wrong spans. */
-  @Test
-  void b5_lazyBackref_guardActive() {
-    assertThrows(
-        UnsupportedPatternException.class,
-        () -> Reggie.compile("(a+?)\\1"),
-        "B5: lazy backref must throw, not silently produce wrong spans");
-    ReggieMatcher m =
-        Reggie.compile("(a+?)\\1", ReggieOptions.builder().allowJdkFallback().build());
-    assertTrue(
-        EngineRouting.unwrap(m) instanceof JavaRegexFallbackMatcher,
-        "B5: with fallback enabled, must use JDK");
+    ReggieMatcher matcher = Reggie.compile("(a+?)\\1");
+    MatchResult found = matcher.findMatch("aaaa");
+    assertEquals(2, found.end());
+    assertEquals("a", found.group(1));
+    assertEquals("aa", matcher.match("aaaa").group(1));
+    assertFalse(Reggie.compileAllowingFallback("(a+?)\\1").isJdkFallback());
   }
 
   // ── B6: cross-alternative backref ──────────────────────────────────────────────────────────────

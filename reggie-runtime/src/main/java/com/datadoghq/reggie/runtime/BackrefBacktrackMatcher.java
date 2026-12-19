@@ -166,6 +166,7 @@ public final class BackrefBacktrackMatcher extends ReggieMatcher {
   private final int[] enterGroupById; // -1 = none
   private final int[] exitGroupById; // -1 = none
   private final int[] backrefById; // -1 = none
+  private final boolean[] requireNonEmptyBackref;
   private final int[] pinGroupById; // -1 = none
   private final NFA.AnchorType[] anchorById; // null = none
   private final boolean[] acceptById;
@@ -234,6 +235,7 @@ public final class BackrefBacktrackMatcher extends ReggieMatcher {
     this.enterGroupById = new int[n];
     this.exitGroupById = new int[n];
     this.backrefById = new int[n];
+    this.requireNonEmptyBackref = new boolean[n];
     this.pinGroupById = new int[n];
     this.anchorById = new NFA.AnchorType[n];
     this.acceptById = new boolean[n];
@@ -283,6 +285,7 @@ public final class BackrefBacktrackMatcher extends ReggieMatcher {
       }
       if (s.backrefCheck != null) {
         backrefById[id] = s.backrefCheck;
+        requireNonEmptyBackref[id] = s.requireNonEmptyBackref;
         refs.add(s.backrefCheck);
       }
       if (s.anchor != null) {
@@ -1631,7 +1634,7 @@ public final class BackrefBacktrackMatcher extends ReggieMatcher {
         int ge = d[c + 2 * br + 1];
         if (gs >= 0) {
           int l = ge - gs;
-          if (l == 0) {
+          if (l == 0 && !requireNonEmptyBackref[state]) {
             pushEpsilons(stack, state, pos, c, loops, prog, ctx);
           } else if (l > 0 && pos + l <= regionEnd) {
             compared += l;
@@ -2087,7 +2090,7 @@ public final class BackrefBacktrackMatcher extends ReggieMatcher {
         int ge = d[c + 2 * br + 1];
         if (gs >= 0) {
           int l = ge - gs;
-          if (l == 0) {
+          if (l == 0 && !requireNonEmptyBackref[state]) {
             pushEpsilons(stack, state, pos, c, 0, prog, 0);
           } else if (l > 0
               && pos + l <= limit

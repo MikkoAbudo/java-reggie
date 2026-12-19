@@ -90,6 +90,35 @@ public class Example {
 
 **First-use latency**: ~5-10ms for pattern compilation, then <1µs cache lookup.
 
+### Java 21 Pattern and Matcher
+
+Use `implementation project(':regine-compatible')` in this Gradle build. In code that uses
+`java.util.regex`, change the two imports and keep `MatchResult` and `PatternSyntaxException`
+from the JDK:
+
+```java
+import net.mizukilab.regex.Pattern;
+import net.mizukilab.regex.Matcher;
+
+Pattern pattern = Pattern.compile("(?<name>[a-z]+):(\\d+)", Pattern.CASE_INSENSITIVE);
+Matcher matcher = pattern.matcher("Player:123");
+while (matcher.find()) {
+    System.out.println(matcher.group("name") + " = " + matcher.group(2));
+}
+```
+
+`Pattern.compile` checks JDK syntax and flags, then selects Reggie or falls back to the JDK.
+Use `JdkPattern.compile` to select the JDK explicitly, or `ReggiePattern.compile` to reject
+expressions that cannot use Reggie. Both classes are in `net.mizukilab.regex`. Share patterns
+between threads, not matchers.
+
+Reggie handles ordinary `String` searches, full matches and captures. Other `CharSequence`
+inputs and supplementary characters use the JDK. Splits use the JDK, as do stateful operations
+such as `region`, `usePattern`, `results` and replacements. When switching, the matcher can
+repeat the last search to restore its position and stays on the JDK for subsequent calls.
+These are source-compatible types, not subclasses of the final JDK classes. Keep the original
+imports at boundaries that require `java.util.regex.Pattern` or `java.util.regex.Matcher`.
+
 ### Compile-Time API (Zero Overhead)
 
 Define patterns at compile time for maximum performance:
@@ -195,36 +224,29 @@ RE2J and java.util.regex.
 
 ## Performance Tuning
 
-### Optional: Enable Zero-Copy String Access
+### Optional: Zero-copy string access and SIMD
 
-**TL;DR**: Add this JVM argument for a modest additional performance boost (exact magnitude
-depends on your JVM/patterns — not independently benchmarked at current HEAD):
+No JVM flags are required. For this source build, you can enable both optimizations with:
+
+```bash
+java -Dreggie.unsafe.enabled=true --add-modules=jdk.incubator.vector -jar your-app.jar
 ```
---add-opens java.base/java.lang=ALL-UNNAMED
-```
 
-#### How It Works
+- `-Dreggie.unsafe.enabled=true` lets Reggie read the backing `byte[]` of a `String` using
+  `sun.misc.Unsafe` on supported little-endian JVMs. It never writes to that array. If Unsafe
+  is disabled or unavailable, Reggie tries the `--add-opens` option below, then uses `charAt`
+  or a copy. `StringView.isZeroCopyAvailable()` reports whether direct access is available.
+- `--add-modules=jdk.incubator.vector` enables `ByteVector` for Latin-1 scans of at least 64
+  bytes that search for a byte, a range, its complement, or a hex digit. The module is optional
+  and works with either zero-copy option. Short scans and UTF-16 inputs do not use this path.
 
-Reggie uses a smart multi-tier strategy for accessing string content during pattern matching:
+In `FindOperationBenchmark.reggieDigitScanMiss`, a precompiled `(\d+)` searched 4,096 `x`
+characters in 208 ns/op with both options, versus 1,454 ns/op with the previous `--add-opens`
+implementation. With a final `7` appended, the times were 205 and 1,547 ns/op respectively.
+These are JMH averages for this scan only (OpenJDK 21, Xeon E5-2698B v3, one thread, two forks,
+three warmup and five measurement iterations of 500 ms each).
 
-1. **Zero-Copy Mode** (requires `--add-opens`): Direct access to String's internal byte array via MethodHandles - **fastest**
-2. **Copy-Based Mode** (automatic fallback): Copies string bytes once, enables SIMD optimizations - **very fast**
-3. **charAt Mode** (for specific patterns): Delegates to `String.charAt()` - **still fast**
-
-**The library works perfectly without any JVM arguments** - it automatically falls back to copy-based or charAt mode. However, adding `--add-opens` eliminates the O(n) copy overhead for an extra performance edge.
-
-#### When Zero-Copy Matters Most
-
-The performance gain from `--add-opens` depends on your patterns:
-
-| Pattern Type | Impact | Example |
-|--------------|--------|---------|
-| Short strings (<100 chars) | Minimal (~1-2%) | Short validation patterns |
-| Long strings + SIMD patterns | Moderate (~5%) | `[0-9a-fA-F]+` on large text |
-| Tight loops, hot paths | Noticeable (~10%) | Millions of matches/sec |
-| Anchored patterns | None | `^abc` (early bailout) |
-
-#### Adding the JVM Argument
+#### Zero-copy without Unsafe
 
 **Gradle**:
 ```gradle
@@ -260,21 +282,6 @@ java --add-opens java.base/java.lang=ALL-UNNAMED -jar your-app.jar
 **IDE (IntelliJ IDEA)**:
 - Run → Edit Configurations
 - Add to "VM options": `--add-opens java.base/java.lang=ALL-UNNAMED`
-
-#### Verification
-
-Check if zero-copy is active:
-```java
-import com.datadoghq.reggie.runtime.StringView;
-
-if (StringView.isZeroCopyAvailable()) {
-    System.out.println("Zero-copy optimization enabled!");
-} else {
-    System.out.println("Using copy-based fallback (still fast!)");
-}
-```
-
-**Bottom line**: The library works great out-of-box. Add `--add-opens` if you want to squeeze out every last microsecond in high-throughput scenarios.
 
 ## Installation
 
@@ -623,8 +630,10 @@ evaluate; the remaining 102 entries use PCRE features not yet implemented (see
   - Line: `^`, `$`
   - String: `\A` (absolute start), `\Z` (end before optional newline)
   - Word: `\b` (word boundary), `\B` (non-word boundary)
-- **Lookahead**: `(?=...)`, `(?!...)` (positive/negative)
-- **Lookbehind**: `(?<=...)`, `(?<!...)` (positive/negative)
+- **Lookahead**: `(?=...)`, `(?!...)`, including checks inside repeats such as `(?:(?=\d)\d)+`
+- **Lookbehind**: `(?<=...)`, `(?<!...)` with fixed width. Capture-free top-level alternatives
+  may have different fixed widths, e.g. `(?<=ab|c)x`. Nested assertions and variable-width
+  branches are not supported.
 - **Inline modifiers**:
   - Case-insensitive: `(?i)`
   - Dotall mode: `(?s)` - `.` matches newlines
@@ -632,8 +641,10 @@ evaluate; the remaining 102 entries use PCRE features not yet implemented (see
   - Extended: `(?x)` - ignore whitespace and comments
   - Scoped: `(?i:...)` - modifier applies only inside the group
 - **Quantifiers**: greedy, non-greedy (`*?`, `+?`, `??`), possessive (`*+`, `++`, `?+`)
-- **Unicode**: `\p{L}`, `\p{N}`, and their negations `\P{L}`, `\P{N}` (script-based forms like
-  `\p{Script=Greek}` are not yet supported)
+- **Unicode**: categories (`\p{L}`), scripts (`\p{Script=Greek}`, `\p{sc=Grek}`, `\p{IsGreek}`),
+  blocks (`\p{InGreek}`, `\p{blk=Basic_Latin}`), and their `\P` negations. Use
+  `\N{GREEK CAPITAL LETTER OMEGA}` for a named character. Reggie also accepts `\p{Name=...}`.
+  These match UTF-16 units in the Basic Multilingual Plane, not supplementary code points.
 - **Backreferences**: `\1`, `\2`, etc., including self-referencing backrefs within a single group
   (`(a\1?){4}`), with limitations - see below
 - **Subroutine calls**: `(?1)`, `(?R)` for non-self-embedding references (calls that don't recurse
@@ -644,10 +655,9 @@ evaluate; the remaining 102 entries use PCRE features not yet implemented (see
 - **Capturing group extraction**: Basic support for fixed-width patterns
   - Works: `(abc)\1` matches "abcabc"
   - Limited: Variable-width patterns with quantifiers require backtracking
-- **Backreferences**: Supported with limitations
-  - Fixed quantifiers work: `(a{2})\1` matches "aaaa"
-  - Variable quantifiers have limitations: `(a+)\1` matches minimal cases only
-  - Specialized patterns optimized: `<(\w+)>.*</\1>` (HTML tags)
+- **Backreferences**: Fixed and lazy captures work, e.g. `(a{2})\1` matches `aaaa` and
+  `(a+?)\1` finds `aa` first in `aaaa`. Some combinations with repeated assertions or
+  ambiguous captures still require JDK fallback.
 - **Non-greedy quantifiers**: `*?`, `+?`, `??`
   - Basic support, complex interactions with lookahead/backref limited
 - **Conditional patterns**: `(?(condition)yes|no)` - basic cases work; combining a conditional with
@@ -666,7 +676,6 @@ evaluate; the remaining 102 entries use PCRE features not yet implemented (see
 
 - **Branch reset groups with named captures**: `(?|(?'a'aaa)|(?'a'b))` - the numbered form works
 - **Relative backreferences**: `(?-2)`, `(?+1)`
-- **Unicode script/name properties**: `\p{Script=Greek}`, `\p{Name=...}`
 
 ### Recent Improvements
 
@@ -939,21 +948,15 @@ Based on extensive research, Reggie's hybrid compile-time/runtime approach is **
 See "Performance known gaps" in
 [doc/agents-fallback-and-limitations.md](doc/agents-fallback-and-limitations.md).
 
-### Known correctness gaps on adversarial degenerate inputs
+### Comparing matches with `java.util.regex`
 
-The differential fuzzer (`AlgorithmicFuzzTest.divergenceGate`) tracks 28 pre-existing divergences
-between Reggie and JDK on adversarial degenerate inputs:
-
-- **Span-only** (group boundaries wrong, boolean match correct): group-span gaps in
-  `DFA_UNROLLED_WITH_GROUPS` and `SPECIALIZED_CONCAT_GREEDY_GROUP`.
-- **Boolean correctness** (false positives or false negatives on adversarial inputs):
-  `OPTIMIZED_NFA_WITH_BACKREFS`; `\A` anchor enforcement in `DFA_SWITCH`; backref/anchor-combo
-  patterns.
-
-These gaps affect adversarial or synthetically generated patterns; typical production patterns
-are unlikely to trigger them. The budget ratchets down as each root-cause class is fixed (`-Dreggie.fuzz.maxFindings=N` overrides the gate; see
-[doc/agents-fallback-and-limitations.md](doc/agents-fallback-and-limitations.md) for the
-authoritative, currently-maintained breakdown).
+This source build corrects capture offsets after overlapping greedy prefixes, checks `^` after
+repeats and `$` before consuming branches, and avoids recording an extra capture for an empty
+backreference in `(\1)*`. `AlgorithmicFuzzTest` compares generated cases with the JDK;
+passing that sample does not imply identical behavior for every pattern.
+CI allows up to 28 pre-existing divergences in this check. That limit is not a count of
+current failures. For unsupported patterns, `Reggie.compile()` throws `UnsupportedPatternException`. Use
+`Reggie.compileAllowingFallback()` to allow JDK matching instead.
 
 ## Contributing
 

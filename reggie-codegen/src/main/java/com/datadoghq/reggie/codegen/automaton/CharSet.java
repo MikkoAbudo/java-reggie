@@ -538,7 +538,42 @@ public final class CharSet {
    * @return the CharSet for that category, or {@code null} if unknown
    */
   public static CharSet ofUnicodeCategory(String category) {
-    return UNICODE_CATEGORIES.get(category);
+    CharSet known = UNICODE_CATEGORIES.get(category);
+    if (known != null) return known;
+    int separator = category.indexOf('=');
+    String key;
+    String value;
+    if (separator > 0) {
+      key = category.substring(0, separator).toLowerCase(java.util.Locale.ROOT);
+      value = category.substring(separator + 1);
+    } else if (category.startsWith("Is") || category.startsWith("In")) {
+      key = category.startsWith("Is") ? "sc" : "blk";
+      value = category.substring(2);
+    } else {
+      return null;
+    }
+    try {
+      // The automata consume UTF-16 units. Reject properties entirely outside the BMP.
+      CharSet chars =
+          switch (key) {
+            case "script", "sc" -> {
+              var script = Character.UnicodeScript.forName(value);
+              yield buildPredicateRanges(c -> Character.UnicodeScript.of(c) == script);
+            }
+            case "block", "blk" -> {
+              var block = Character.UnicodeBlock.forName(value);
+              yield buildPredicateRanges(c -> Character.UnicodeBlock.of(c) == block);
+            }
+            case "name" -> {
+              int code = Character.codePointOf(value);
+              yield Character.isBmpCodePoint(code) ? of((char) code) : null;
+            }
+            default -> null;
+          };
+      return chars == null || chars.isEmpty() ? null : chars;
+    } catch (IllegalArgumentException unknownName) {
+      return null;
+    }
   }
 
   /**
@@ -552,7 +587,7 @@ public final class CharSet {
    */
   public static CharSet ofUnicodeCategory(String category, boolean unicodeClasses) {
     if (!unicodeClasses) {
-      return UNICODE_CATEGORIES.get(category);
+      return ofUnicodeCategory(category);
     }
     switch (category) {
       case "Alnum":
@@ -574,13 +609,13 @@ public final class CharSet {
       case "Punct":
         return UNICODE_CLASSES_PUNCT;
       case "ASCII":
-        return UNICODE_CATEGORIES.get(category); // ASCII stays ASCII under the flag
+        return ofUnicodeCategory(category); // ASCII stays ASCII under the flag
       case "Graph":
       case "Print":
       case "XDigit":
         return null; // loud reject: JDK Unicode definition not reproduced (see javadoc)
       default:
-        return UNICODE_CATEGORIES.get(category); // IsXxx/PCRE names are Unicode-aware already
+        return ofUnicodeCategory(category); // IsXxx/PCRE names are Unicode-aware already
     }
   }
 

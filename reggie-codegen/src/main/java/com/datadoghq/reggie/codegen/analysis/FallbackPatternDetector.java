@@ -126,23 +126,12 @@ public final class FallbackPatternDetector {
     // here, so it is equally safe.
     if (strategy != PatternAnalyzer.MatchingStrategy.PIKEVM_CAPTURE
         && strategy != PatternAnalyzer.MatchingStrategy.BITSTATE_CAPTURE) {
-      // B1 — Lookahead inside a quantified group (issue #28).
-      // Root cause (NEEDS-RND): Thompson/Pike NFA has no per-thread quantifier-iteration counter.
-      // Multiple threads at the same NFA state after different iteration counts are merged in the
-      // shared state set; when their per-position assertion results diverge, the merge produces
-      // wrong find() results (e.g. (?:(?=\d)\d)+ on "1" returns false instead of true).
-      // Classification: NEEDS-RND — safe-backtracking R&D required for per-thread iteration state.
-      // Confirmed by LookaroundEngineNativeTest (spike: disabling guard causes wrong results).
-      if (v.lookaheadInQuantifier) {
+      // Only the backtracker evaluates a lookahead separately on each loop iteration.
+      if (v.lookaheadInQuantifier && !backtrackingEngine) {
         return "lookahead inside quantified group";
       }
 
-      // B1-narrow — Assertion inside quantifier that references a captured group value.
-      // Even after B1 is resolved for position-only lookaheads, assertions that read a backref
-      // (e.g. (?:(?=\1)\d)+) require per-iteration capture state that neither the DFA nor the NFA
-      // engine currently tracks. This guard is additive: when the broad B1 guard above is
-      // eventually removed, this narrow guard ensures capture-referencing assertions still fall
-      // back.
+      // A repeated assertion that reads captures still needs per-iteration capture history.
       if (hasAssertionReferencingCaptureInQuantifier(ast)) {
         return "assertion inside quantifier references captured group value";
       }
@@ -194,7 +183,7 @@ public final class FallbackPatternDetector {
     if ((strategy == PatternAnalyzer.MatchingStrategy.RECURSIVE_DESCENT
             || strategy == PatternAnalyzer.MatchingStrategy.OPTIMIZED_NFA_WITH_BACKREFS
             || strategy == PatternAnalyzer.MatchingStrategy.VARIABLE_CAPTURE_BACKREF)
-        && !descentOnBacktracker
+        && !backtrackingEngine
         && v.hasLazyQuantifier) {
       return "lazy quantifier: requires shortest-match semantics not supported by this strategy";
     }

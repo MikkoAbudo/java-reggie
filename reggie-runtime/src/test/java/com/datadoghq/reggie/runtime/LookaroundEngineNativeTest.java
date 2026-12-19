@@ -22,78 +22,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.datadoghq.reggie.Reggie;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
-/**
- * Spike regression tests for B1 (lookahead in quantifier, issue #28) and B11 (lookahead in
- * alternation, OPTIMIZED_NFA_WITH_LOOKAROUND guard).
- *
- * <p>These tests are <em>intentionally failing</em>: the patterns currently fall back to JDK via
- * FallbackPatternDetector. They document the expected end-state once each guard is removed, and
- * serve as a red test that must be made green before the corresponding spike branch can merge.
- *
- * <h2>B1 — lookaheadInQuantifier (all strategies, issue #28)</h2>
- *
- * <p>Root cause: the NFA engine represents the set of active threads as a flat state-id set (BitSet
- * / long bitmask) with no per-thread metadata. When a quantifier loops back — i.e. the NFA follows
- * the ε-transition from the quantifier's accept state back to its entry state — the epsilon closure
- * is recomputed from scratch at the current input position. Any assertion state (lookahead node)
- * reached during that closure is evaluated against the current position. The engine has lost all
- * information about which threads entered this iteration with which prior assertion context. In the
- * Thompson/Pike model, two threads that reach the same NFA state at the same input position are
- * indistinguishable and merged immediately. A lookahead assertion inside a quantifier requires
- * knowing, per thread, whether the assertion was already satisfied at the iteration's entry point —
- * information the flat state set discards.
- *
- * <p>Concretely: {@code (?:(?=\d)\d)+} on input {@code "1"}. Iteration 1 at position 0: lookahead
- * {@code (?=\d)} succeeds, {@code \d} consumes '1', position advances to 1. Quantifier loops; the
- * epsilon closure re-enters the lookahead state at position 1. The lookahead now fails (no digit at
- * position 1). This is the correct result for this specific case. However, for patterns where the
- * loop-back ε-closure can reach the lookahead state via a path that bypasses re-evaluation (shared
- * intermediate NFA states), the merged thread set carries a stale "assertion passed" flag from a
- * prior iteration into the next, producing a false match.
- *
- * <p>B1 classification: <strong>NEEDS-RND</strong>. Fixing this correctly requires per-thread
- * assertion state — tagging each active thread with the assertion results it computed at its
- * current position. That is exactly the per-thread metadata the deferred safe-backtracking R&amp;D
- * track is designed to introduce. The flat state set must be replaced or augmented with a structure
- * preserving per-thread context across ε-closure steps. This is a non-trivial, allocation-bearing
- * change out of scope for bounded allocation-free fixes.
- *
- * <h2>B11 — hasLookaheadInAlternation (OPTIMIZED_NFA_WITH_LOOKAROUND only)</h2>
- *
- * <p>Root cause: same flat-state-set merger, manifesting across alternation branches rather than
- * quantifier iterations. The NFA for {@code ((?!.*[A-Z])a|b)} has an epsilon fork at the
- * alternation node. Branch 1 enters the negative lookahead assertion state; branch 2 skips it. In
- * the Thompson/Pike epsilon closure these two paths compete for the same successor states. When the
- * worklist processes the assertion state it evaluates the lookahead and, if it passes, adds the
- * successor states to the global active set. But that same assertion state can be reached by a
- * thread that came via branch 2 (which never "owned" the assertion), contaminating the active set
- * with states that should only be reachable through branch 1. Conversely, if branch 2's thread
- * merges with branch 1's thread at a shared successor state before the assertion is processed, the
- * assertion check is skipped entirely, letting branch-2 input past the branch-1 guard.
- *
- * <p>B11 classification: <strong>NEEDS-RND</strong>. The guard is scoped to
- * OPTIMIZED_NFA_WITH_LOOKAROUND only because DFA-based strategies (DFA_UNROLLED_WITH_ASSERTIONS,
- * DFA_SWITCH_WITH_ASSERTIONS) bake the assertion check into the DFA transition function at compile
- * time; alternation structure is eliminated and assertion contamination cannot occur. Fixing the
- * NFA path requires the same per-thread assertion metadata as B1. No allocation-free bounded patch
- * exists. Patterns where DFA construction succeeds (e.g. simple literal lookaheads like {@code
- * (?=a)b|c}) are handled correctly by DFA strategies and never reach this guard.
- */
+/** The backtracker checks assertions on each branch and each iteration. */
 public class LookaroundEngineNativeTest {
-
-  // ---------------------------------------------------------------------------
-  // B1: lookahead inside a quantifier
-  // FallbackPatternDetector.needsFallback fires for ALL strategies when
-  // v.lookaheadInQuantifier is true. These patterns must become native and
-  // produce results that agree with JDK once B1 is resolved.
-  // ---------------------------------------------------------------------------
-
   static Stream<Arguments> b1PatternsAndInputs() {
     return Stream.of(
         // Simple positive lookahead gates a quantified match
@@ -113,23 +48,12 @@ public class LookaroundEngineNativeTest {
         Arguments.of("(?:(?=a)a)+b", "b"));
   }
 
-  /**
-   * B1: patterns with a lookahead inside a quantifier.
-   *
-   * <p>Currently fails on the {@code assertFalse}: FallbackPatternDetector routes every
-   * lookahead-in-quantifier pattern to JavaRegexFallbackMatcher regardless of strategy. Once B1 is
-   * resolved (NEEDS-RND), the guard is removed and these tests must pass: native engine, JDK
-   * agreement.
-   */
-  @Disabled(
-      "NEEDS-RND: flat state set has no per-thread assertion metadata; safe-backtracking R&D required")
   @ParameterizedTest(name = "[{index}] pat={0} in={1}")
   @MethodSource("b1PatternsAndInputs")
   void b1LookaheadInQuantifier_shouldBeNativeAndAgreeWithJdk(String pat, String in)
       throws Exception {
     ReggieMatcher reggie = Reggie.compile(pat);
 
-    // FAILS NOW: guard routes to JavaRegexFallbackMatcher
     assertFalse(
         reggie instanceof JavaRegexFallbackMatcher,
         "B1: expected native matcher for lookahead-in-quantifier pattern: " + pat);
@@ -169,22 +93,12 @@ public class LookaroundEngineNativeTest {
         Arguments.of("((?=\\d+)x|y)", "12x"));
   }
 
-  /**
-   * B11: patterns with a complex lookahead inside an alternation branch.
-   *
-   * <p>Currently fails on the {@code assertFalse}: FallbackPatternDetector routes
-   * OPTIMIZED_NFA_WITH_LOOKAROUND patterns that contain hasLookaheadInAlternation to
-   * JavaRegexFallbackMatcher. Once B11 is resolved (NEEDS-RND), the guard is removed and these
-   * tests must pass: native engine, JDK agreement.
-   */
-  @Disabled("NEEDS-RND: same flat state set limitation as B1; safe-backtracking R&D required")
   @ParameterizedTest(name = "[{index}] pat={0} in={1}")
   @MethodSource("b11PatternsAndInputs")
   void b11LookaheadInAlternation_shouldBeNativeAndAgreeWithJdk(String pat, String in)
       throws Exception {
     ReggieMatcher reggie = Reggie.compile(pat);
 
-    // FAILS NOW: guard routes to JavaRegexFallbackMatcher
     assertFalse(
         reggie instanceof JavaRegexFallbackMatcher,
         "B11: expected native matcher for lookahead-in-alternation pattern: " + pat);
@@ -195,19 +109,6 @@ public class LookaroundEngineNativeTest {
     assertEquals(jdk.matcher(in).matches(), reggie.matches(in), "matches() " + ctx);
   }
 
-  // ---------------------------------------------------------------------------
-  // Issue #28: narrow B1 guard investigation — position-only lookaheads in quantifiers
-  // These tests document the expected end-state once B1 is fully resolved.
-  // Spike result (2026-06-26): disabling the broad B1 guard causes wrong results —
-  // DFA carries the assertion NFA state into the accepting loop state and re-evaluates
-  // the lookahead as an acceptance predicate instead of a next-iteration gate.
-  // (?:(?=\d)\d)+ on "1" returns false (wrong); on "123" returns false (wrong).
-  // The broad B1 guard is still needed; the narrow guard is additive for future use.
-  // ---------------------------------------------------------------------------
-
-  @Disabled(
-      "NEEDS-RND: broad B1 guard still required — DFA loop-state assertion re-evaluation bug;"
-          + " see LookaroundEngineNativeTest class Javadoc for root cause details")
   @Test
   void lookaheadInQuantifier_basic() {
     ReggieMatcher m = Reggie.compile("(?:(?=\\d)\\d)+");
@@ -216,9 +117,6 @@ public class LookaroundEngineNativeTest {
     assertFalse(m.find("abc"), "(?:(?=\\d)\\d)+ must not match 'abc'");
   }
 
-  @Disabled(
-      "NEEDS-RND: broad B1 guard still required — DFA loop-state assertion re-evaluation bug;"
-          + " see LookaroundEngineNativeTest class Javadoc for root cause details")
   @Test
   void lookaheadInQuantifier_onInput1() {
     ReggieMatcher m = Reggie.compile("(?:(?=\\d)\\d)+");

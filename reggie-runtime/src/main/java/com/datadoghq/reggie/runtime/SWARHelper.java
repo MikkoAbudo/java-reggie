@@ -143,7 +143,7 @@ public final class SWARHelper {
 
     int result =
         SWARUtils.findFirstInRange(
-            view.getBytes(),
+            view.bytes,
             view.getOffset() + fromIndex,
             view.getOffset() + len,
             (char) low,
@@ -212,7 +212,7 @@ public final class SWARHelper {
 
     int result =
         SWARUtils.findFirstByte(
-            view.getBytes(), view.getOffset() + fromIndex, view.getOffset() + len, (byte) target);
+            view.bytes, view.getOffset() + fromIndex, view.getOffset() + len, (byte) target);
 
     return result >= 0 ? (result - view.getOffset()) : -1;
   }
@@ -278,7 +278,7 @@ public final class SWARHelper {
 
     int result =
         SWARUtils.findFirstNotInRange(
-            view.getBytes(),
+            view.bytes,
             view.getOffset() + fromIndex,
             view.getOffset() + len,
             (char) low,
@@ -346,7 +346,7 @@ public final class SWARHelper {
     char[] ranges = {'a', 'z', 'A', 'Z'};
     int result =
         SWARUtils.findFirstInRanges(
-            view.getBytes(), view.getOffset() + fromIndex, view.getOffset() + len, ranges);
+            view.bytes, view.getOffset() + fromIndex, view.getOffset() + len, ranges);
 
     return result >= 0 ? (result - view.getOffset()) : -1;
   }
@@ -409,7 +409,7 @@ public final class SWARHelper {
     char[] ranges = {'0', '9', 'a', 'z', 'A', 'Z'};
     int result =
         SWARUtils.findFirstInRanges(
-            view.getBytes(), view.getOffset() + fromIndex, view.getOffset() + len, ranges);
+            view.bytes, view.getOffset() + fromIndex, view.getOffset() + len, ranges);
 
     return result >= 0 ? (result - view.getOffset()) : -1;
   }

@@ -304,6 +304,7 @@ public class ThompsonBuilder implements RegexVisitor<ThompsonBuilder.NFAFragment
   @Override
   public NFAFragment visitQuantifier(QuantifierNode node) {
     Integer pinGroup = pinGroupOf(node);
+    int firstState = allStates.size();
     int savedDepth = repeatDepth;
     // A possessive repeat finishes its own iterations before the continuation runs, so groups
     // inside it keep their last iteration: outer repeats do not reach through it.
@@ -314,6 +315,21 @@ public class ThompsonBuilder implements RegexVisitor<ThompsonBuilder.NFAFragment
         pinGroup != null
             ? buildCountedQuantifier(node.child, node.min, node.max, true, pinGroup)
             : buildQuantifier(node);
+    // JDK GroupCurly stops before committing an optional zero-width iteration. For
+    // (\1)* the group stays unmatched when group 1 is empty; (\1)? and (\1)+ do capture.
+    if (node.min == 0
+        && (node.max == -1 || node.max > 1)
+        && node.greedy
+        && !node.possessive
+        && node != atomicBody
+        && node.child instanceof GroupNode group
+        && group.capturing
+        && group.child instanceof BackreferenceNode) {
+      for (int i = firstState; i < allStates.size(); i++) {
+        NFA.NFAState state = allStates.get(i);
+        if (state.backrefCheck != null) state.requireNonEmptyBackref = true;
+      }
+    }
     repeatDepth = savedDepth;
     return fragment;
   }
