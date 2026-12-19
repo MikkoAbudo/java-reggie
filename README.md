@@ -965,11 +965,11 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for detailed guidelines.
 
 ## Maintainers
 
-**kleelovelife** (@MikkoAbudo)
-Email: mikkoabudo@proton.me
-
 **Jaroslav Bachořík** (@jbachorik)
 Email: jaroslav.bachorik@datadoghq.com
+
+**kleelovelife** (@MikkoAbudo)
+Email: mikkoabudo@proton.me
 
 For security issues, please see [SECURITY.md](SECURITY.md).
 
