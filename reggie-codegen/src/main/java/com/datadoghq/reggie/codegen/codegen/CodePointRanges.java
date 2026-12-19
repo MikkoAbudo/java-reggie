@@ -42,7 +42,9 @@ final class CodePointRanges {
    */
   static String compile(String expression, int flags) {
     boolean ascii =
-        (flags & (Pattern.UNICODE_CHARACTER_CLASS | Pattern.UNICODE_CASE)) == 0
+        (flags & Pattern.UNICODE_CHARACTER_CLASS) == 0
+            && (flags & (Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE))
+                != (Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE)
             && asciiClass(expression);
     var matcher = Pattern.compile(expression, flags).matcher("");
     StringBuilder ranges = new StringBuilder(), ch = new StringBuilder(2);

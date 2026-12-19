@@ -50,9 +50,7 @@ public class AnchorDilutedNativeTest {
   @ParameterizedTest
   @ValueSource(strings = {"^x|x(y)", "\\Ax|x(y)", "^1|1(-.)", "^a|a(b)", "x(y)|^x"})
   void capturingAnchorDiluted_usesNativePath(String pat) throws Exception {
-    assertFalse(
-        Reggie.compile(pat) instanceof JavaRegexFallbackMatcher,
-        "Expected native matcher for: " + pat);
+    assertFalse(Reggie.compile(pat).isJdkFallback(), "Expected native matcher for: " + pat);
   }
 
   static Stream<Arguments> capturingAnchorDiluted() {
@@ -105,9 +103,7 @@ public class AnchorDilutedNativeTest {
   @ParameterizedTest
   @ValueSource(strings = {"^c|[^1][b]", "^x|xa", "\\Aa|ab"})
   void groupFreeAnchorDiluted_usesNativePath(String pat) {
-    assertFalse(
-        Reggie.compile(pat) instanceof JavaRegexFallbackMatcher,
-        "Expected native matcher for: " + pat);
+    assertFalse(Reggie.compile(pat).isJdkFallback(), "Expected native matcher for: " + pat);
   }
 
   @ParameterizedTest

@@ -54,9 +54,7 @@ class TdfaCapturingGroupNativeTest {
   @MethodSource("b10Patterns")
   void b10_usesNativeAndAgreesWithJdk(String pat, String in) {
     ReggieMatcher reggie = Reggie.compile(pat);
-    assertFalse(
-        reggie instanceof JavaRegexFallbackMatcher,
-        "B10 pattern " + pat + " must not fall back to JDK");
+    assertFalse(reggie.isJdkFallback(), "B10 pattern " + pat + " must not fall back to JDK");
     assertAgreesWithJdk(pat, in);
   }
 
@@ -76,9 +74,7 @@ class TdfaCapturingGroupNativeTest {
   @MethodSource("b15Patterns")
   void b15_usesNativeAndAgreesWithJdk(String pat, String in) {
     ReggieMatcher reggie = Reggie.compile(pat);
-    assertFalse(
-        reggie instanceof JavaRegexFallbackMatcher,
-        "B15 pattern " + pat + " must not fall back to JDK");
+    assertFalse(reggie.isJdkFallback(), "B15 pattern " + pat + " must not fall back to JDK");
     assertAgreesWithJdk(pat, in);
   }
 
@@ -98,9 +94,7 @@ class TdfaCapturingGroupNativeTest {
   @MethodSource("b16Patterns")
   void b16_usesNativeAndAgreesWithJdk(String pat, String in) {
     ReggieMatcher reggie = Reggie.compile(pat);
-    assertFalse(
-        reggie instanceof JavaRegexFallbackMatcher,
-        "B16 pattern " + pat + " must not fall back to JDK");
+    assertFalse(reggie.isJdkFallback(), "B16 pattern " + pat + " must not fall back to JDK");
     assertAgreesWithJdk(pat, in);
   }
 

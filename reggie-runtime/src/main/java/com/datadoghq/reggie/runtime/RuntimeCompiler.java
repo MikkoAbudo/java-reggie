@@ -39,7 +39,6 @@ import com.datadoghq.reggie.codegen.analysis.QuantifiedGroupInfo;
 import com.datadoghq.reggie.codegen.analysis.RecursiveDescentChoiceAnalysis;
 import com.datadoghq.reggie.codegen.analysis.RequiredLiteralAnalyzer;
 import com.datadoghq.reggie.codegen.analysis.SpecializedOptionalGroupInfo;
-import com.datadoghq.reggie.codegen.analysis.StrategyJdkClassifier;
 import com.datadoghq.reggie.codegen.analysis.StructuralHash;
 import com.datadoghq.reggie.codegen.analysis.VariableCaptureBackrefInfo;
 import com.datadoghq.reggie.codegen.ast.RegexNode;
@@ -137,22 +136,14 @@ public class RuntimeCompiler {
   private static final class NfaMatcherFactory {
     final Class<? extends ReggieMatcher> matcherClass;
     final Map<String, Integer> nameMap;
-    final boolean nativeRichApi;
 
-    NfaMatcherFactory(
-        Class<? extends ReggieMatcher> matcherClass,
-        Map<String, Integer> nameMap,
-        boolean nativeRichApi) {
+    NfaMatcherFactory(Class<? extends ReggieMatcher> matcherClass, Map<String, Integer> nameMap) {
       this.matcherClass = matcherClass;
       this.nameMap = nameMap;
-      this.nativeRichApi = nativeRichApi;
     }
 
     ReggieMatcher newInstance(String pattern) {
       ReggieMatcher m = instantiateFromClassUnchecked(matcherClass, pattern);
-      if (nativeRichApi) {
-        m.markNativeRichApi();
-      }
       if (!nameMap.isEmpty()) {
         m.setNameToIndex(nameMap);
         if (!m.embedsNameMap()) {
@@ -443,8 +434,8 @@ public class RuntimeCompiler {
 
   /**
    * Cached entry for patterns routed to {@link OverJitSplitMatcher} (see {@link #overJitNative}):
-   * holds the NFA, the compile-time name map, and the JDK half. The JDK half is built once and
-   * shared by every matcher this entry produces; each compile() call gets a fresh {@link
+   * holds the NFA, the compile-time name map, and the bytecode half. The bytecode half is built
+   * once and shared by every matcher this entry produces; each compile() call gets a fresh {@link
    * LaurikariDfaMatcher} find half, because that matcher writes its DFA caches while matching.
    */
   private static final class OverJitSplitEntry {
@@ -558,17 +549,14 @@ public class RuntimeCompiler {
     var parser = new RegexParser(true, false, flags);
     try {
       return emitChoices(pattern, parser, parser.parse(source));
-    } catch (RegexParser.ParseException e) {
+    } catch (RegexParser.ParseException | MethodTooLargeException | ClassTooLargeException e) {
       throw new UnsupportedPatternException("Unable to emit Java expression: " + e.getMessage(), e);
     }
   }
 
   private static CompiledRegex emitChoices(String pattern, RegexParser parser, RegexNode ast) {
     var generator =
-        new ChoiceBytecodeGenerator(
-            "com/datadoghq/reggie/runtime/GeneratedRegex",
-            parser.groupCount(),
-            parser.getGroupNameMap());
+        new ChoiceBytecodeGenerator("com/datadoghq/reggie/runtime/GeneratedRegex", parser);
     try {
       byte[] bytes = generator.generate(ast, pattern);
       var cls = LOOKUP.defineHiddenClass(bytes, true).lookupClass().asSubclass(CompiledRegex.class);
@@ -653,7 +641,7 @@ public class RuntimeCompiler {
    *   <li>PIKEVM_CAPTURE ({@code PIKEVM_NFA_CACHE}) and BITSTATE_CAPTURE ({@code
    *       BITSTATE_NFA_CACHE}): mutable per-call buffers;
    *   <li>over-JIT-limit split matchers ({@code OVER_JIT_SPLIT_CACHE}): the Laurikari find half
-   *       writes its DFA caches; only the JDK half instance is shared;
+   *       writes its DFA caches; only the bytecode half instance is shared;
    *   <li>hybrids ({@code HYBRID_CACHE}): the nfa-half (PikeVM/BitState, or a generated NFA
    *       matcher) is mutable; only the stateless dfa-half instance is shared;
    *   <li>NFA-backed ({@code NFA_CLASS_CACHE}): generated NFA matchers mutate instance fields, so a
@@ -760,12 +748,11 @@ public class RuntimeCompiler {
   /**
    * Applies the R1 rejection prefilter to every compiled matcher, regardless of engine strategy
    * (DFA, NFA, PikeVM, BitState, hybrid, recursive descent, ...). Wrapping is a pure input
-   * rejection: it can only return no-match earlier, never a different match. A JDK fallback is
-   * returned unwrapped: the literal comes from reggie's own parse, which may read a construct
-   * differently from the JDK.
+   * rejection: it can only return no-match earlier, never a different match. Choice bytecode
+   * computes its own prefix from the same parse that produced its match instructions.
    */
   private static ReggieMatcher wrapCompiled(ReggieMatcher matcher, String pattern) {
-    if (matcher == null || matcher instanceof CompiledRegex || matcher.isJdkFallback()) {
+    if (matcher == null || matcher instanceof CompiledRegex) {
       return matcher;
     }
     PrefilterFact fact =
@@ -1252,7 +1239,7 @@ public class RuntimeCompiler {
    * a pattern that needs several failing passes (e.g. the nested (a|b){0,256}x12 unrolling tries
    * multiple DFA routes before PikeVM) cannot spend passes x deadline. The deadline is clamped into
    * every determinization (see SubsetConstructor.TOTAL_COMPILE_DEADLINE_NANOS), so a tight total
-   * actually binds. On expiry the compile falls back to java.util.regex (or throws
+   * actually binds. On expiry the compiler tries choice bytecode (or throws
    * UnsupportedPatternException without ALLOW_JDK_FALLBACK).
    */
   static final String TOTAL_COMPILE_DEADLINE_PROPERTY = "reggie.compile.totalDeadlineMs";
@@ -1319,25 +1306,15 @@ public class RuntimeCompiler {
     return normalized.toString();
   }
 
-  private static ReggieMatcher fallbackOrThrow(
-      String pattern, String reason, Map<String, Integer> nameMap, ReggieOptions options) {
+  private static ReggieMatcher compileChoicesOrThrow(
+      String pattern, String reason, ReggieOptions options) {
     if (!options.has(ReggieOption.ALLOW_JDK_FALLBACK)
         || options.has(ReggieOption.BYTECODE)
         || options.has(ReggieOption.PCRE)) {
       throw new UnsupportedPatternException(reason);
     }
-    ReggieMatcher fallback;
-    try {
-      fallback = new JavaRegexFallbackMatcher(pattern, reason);
-    } catch (PatternSyntaxException e) {
-      // Recursive-descent syntax ((?|, (?(1), (?N)) the JDK cannot parse: no fallback exists
-      throw new UnsupportedPatternException(reason, e);
-    }
-    noteRouting("JAVA_FALLBACK: " + reason);
-    if (nameMap != null && !nameMap.isEmpty()) {
-      fallback.setNameToIndex(nameMap);
-    }
-    return fallback;
+    noteRouting("CHOICE_BYTECODE: " + reason);
+    return compileJavaBytecode(pattern, java.util.regex.Pattern.UNICODE_CASE);
   }
 
   // ---- routing introspection (debug tooling; see BytecodeDebugger) ----
@@ -1347,20 +1324,15 @@ public class RuntimeCompiler {
    * interpreted (measured 20.8x/17.8x penalty via -XX:-DontCompileHugeMethods on identical code —
    * see doc find-jit-hugemethodlimit). With ALLOW_JDK_FALLBACK, generated classes whose largest
    * method exceeds it are declined to a matcher from {@link #overJitNative} or, when that returns
-   * {@code null}, to the JDK fallback (see the generation gate in compileInternal); one-way
-   * recursive-descent classes go to the backtracker instead, and keep the generated (interpreted)
-   * class when the backtracker cannot run them. When the JDK cannot parse the pattern either, a
-   * structure-cache miss keeps the generated (interpreted) class, but a verified structure-cache
-   * hit throws {@link UnsupportedPatternException}. The strict-compile contract is unchanged:
-   * without ALLOW_JDK_FALLBACK the generated (interpreted but correct) matcher is still returned.
+   * {@code null}, to choice bytecode. Strict compilation keeps the generated class.
    */
   static final int JIT_HUGE_METHOD_LIMIT = 8000;
 
-  /** JDK-fallback reason for a generated method over {@link #JIT_HUGE_METHOD_LIMIT}. */
+  /** Routing reason for a generated method over {@link #JIT_HUGE_METHOD_LIMIT}. */
   private static final String OVER_JIT_LIMIT_REASON =
       "generated method exceeds HotSpot's JIT method-size limit ("
           + JIT_HUGE_METHOD_LIMIT
-          + " bytecodes) — interpreted execution would be slower than the JDK";
+          + " bytecodes)";
 
   /**
    * Largest single-method bytecode length in a generated class, by direct classfile walk (magic,
@@ -1512,23 +1484,8 @@ public class RuntimeCompiler {
    * FallbackPatternDetector} refuses BitState for it. Otherwise, with the lazy-aware Thompson NFA
    * of {@code ast}:
    *
-   * <ol>
-   *   <li>When {@code options} allow JDK fallback, {@code options} do not request {@link
-   *       ReggieOption#CAPTURE_NAMED_ONLY}, {@link #mayEnableCaseInsensitive} is false for {@code
-   *       pattern}, {@link LaurikariEligibility} accepts the NFA, and the JDK can parse {@code
-   *       pattern}: an {@link OverJitSplitMatcher} that runs the find family on a {@link
-   *       LaurikariDfaMatcher} over the NFA and the whole-input family on a {@link
-   *       JavaRegexFallbackMatcher} (the find family moves to the JDK half too once the Laurikari
-   *       DFA cache is full; see {@link OverJitSplitMatcher}). Only this step builds a JDK half, so
-   *       only this step requires JDK fallback. Case-insensitive patterns are excluded because
-   *       {@link JavaRegexFallbackMatcher} compiles with {@code UNICODE_CASE}, which adds case
-   *       folds (for example U+212A to k, U+017F to s) that the parser's case folding does not; the
-   *       two halves would then disagree on such input. Named-only compilations ({@link
-   *       ReggieOption#CAPTURE_NAMED_ONLY}) are excluded because {@code ast} has already had
-   *       unnamed captures projected away while {@link JavaRegexFallbackMatcher} compiles the
-   *       unprojected {@code pattern}; the two halves would then report different group sets.
-   *   <li>Otherwise: a BitState matcher over the NFA.
-   * </ol>
+   * <p>Use Laurikari for search and a compact bytecode method for whole matches only if both agree
+   * on case folding and group numbering. Otherwise keep BitState for both operations.
    */
   private static ReggieMatcher overJitNative(
       boolean candidate,
@@ -1552,21 +1509,19 @@ public class RuntimeCompiler {
         && !options.has(ReggieOption.CAPTURE_NAMED_ONLY)
         && !mayEnableCaseInsensitive(pattern)
         && LaurikariEligibility.isEligible(nativeNfa, usePosixLastMatch)) {
-      // Search calls start on the Laurikari half, so the JDK half is built without the fallback
-      // warning
       OverJitSplitEntry entry =
           OVER_JIT_SPLIT_CACHE.computeIfAbsent(
               cacheKey,
               k -> {
                 try {
                   return new OverJitSplitEntry(
-                      nativeNfa, groupCount, nameMap, new JavaRegexFallbackMatcher(pattern));
-                } catch (PatternSyntaxException e) {
-                  return null; // No JDK half: use BitState below
+                      nativeNfa, groupCount, nameMap, compileJavaBytecode(pattern, 0));
+                } catch (UnsupportedPatternException e) {
+                  return null; // Use BitState below
                 }
               });
       if (entry != null) {
-        noteRouting("LAURIKARI find / JDK matches (over JIT limit)");
+        noteRouting("LAURIKARI find / bytecode matches (over JIT limit)");
         return entry.newMatcher(pattern);
       }
     }
@@ -1645,7 +1600,7 @@ public class RuntimeCompiler {
       }
       Map<String, Integer> nameMap = parser.getGroupNameMap();
       if (totalDeadlineExceeded()) {
-        return fallbackOrThrow(pattern, totalDeadlineReason(), nameMap, options);
+        return compileChoicesOrThrow(pattern, totalDeadlineReason(), options);
       }
       if (options.has(ReggieOption.CAPTURE_NAMED_ONLY)) {
         ast = CaptureProjection.preserveNamedAndSemanticCaptures(ast);
@@ -1688,12 +1643,11 @@ public class RuntimeCompiler {
           // conditionals or atomic groups would have those states misread as plain epsilon —
           // e.g. (?=b)a{0,6000} matches "a" when the JDK rejects it. Such patterns cannot run on
           // the lowered NFA; the unrolled form is the monster the lowering exists to bound.
-          return fallbackOrThrow(
+          return compileChoicesOrThrow(
               pattern,
               "bounded quantifier over the lowering budget combined with "
                   + unsupported
                   + " — the counted-loop engine does not execute it",
-              nameMap,
               options);
         }
         NFA countedNfa = new ThompsonBuilder(true).build(ast, groupCount);
@@ -1712,10 +1666,10 @@ public class RuntimeCompiler {
         // are exactly the shapes java.util.regex CANNOT match in bounded time — falling back
         // would move the denial of service from compile time to match time. Only patterns
         // that still face expensive code generation fall back.
-        return fallbackOrThrow(pattern, totalDeadlineReason(), nameMap, options);
+        return compileChoicesOrThrow(pattern, totalDeadlineReason(), options);
       }
 
-      // 3.5. Fall back to java.util.regex for DFA anchor-condition dilution not covered by
+      // 3.5. Use choice bytecode for DFA anchor-condition dilution not covered by
       // explicit misplaced-anchor or string-end-anchor checks: OPTIMIZED_NFA may produce wrong
       // results for these patterns (e.g. dot matching newline, group-span bugs).
       // PIKEVM_CAPTURE evaluates anchors correctly at every search position; anchorConditionDiluted
@@ -1726,8 +1680,8 @@ public class RuntimeCompiler {
       if (result.anchorConditionDiluted
           && result.strategy != PatternAnalyzer.MatchingStrategy.PIKEVM_CAPTURE
           && result.strategy != PatternAnalyzer.MatchingStrategy.BITSTATE_CAPTURE) {
-        return fallbackOrThrow(
-            pattern, "anchor condition diluted in DFA construction", nameMap, options);
+        return compileChoicesOrThrow(
+            pattern, "anchor condition diluted in DFA construction", options);
       }
       if (result.alternationPriorityConflict) {
         // Re-route to PikeVM instead of refusing: the conflict only means the DFA (longest-match)
@@ -1745,10 +1699,9 @@ public class RuntimeCompiler {
           noteRouting("PIKEVM_CAPTURE (alternation-priority conflict re-route from DFA strategy)");
           return PIKEVM_NFA_CACHE.get(cacheKey).newMatcher(pattern);
         }
-        return fallbackOrThrow(
+        return compileChoicesOrThrow(
             pattern,
             "alternation priority conflict: DFA longest-match vs NFA first-alternative",
-            nameMap,
             options);
       }
       // A6 [NEEDS-RND]: captureAmbiguous=true means the NFA has a bypass path around at least one
@@ -1756,14 +1709,13 @@ public class RuntimeCompiler {
       // Native backref strategies cannot resolve which thread's binding wins in that case.
       // Fix requires per-state group arrays (issue #38 Cat B). See BackrefEngineGapsTest.a6.
       if (result.captureAmbiguous) {
-        return fallbackOrThrow(
+        return compileChoicesOrThrow(
             pattern,
             "capture-ambiguous group bindings: group spans require java.util.regex semantics",
-            nameMap,
             options);
       }
 
-      // 4. needsFallback guard for ALL strategies. Patterns that need JDK fallback
+      // 4. needsFallback guard for ALL strategies. Patterns that need choice bytecode
       // (e.g. nullable group content with nullable outer quantifier, anchors in quantified
       // capturing groups) must not be wrapped in a hybrid matcher — the DFA boolean path can
       // produce incorrect results for these shapes. This runs BEFORE the hybrid check and
@@ -1803,7 +1755,7 @@ public class RuntimeCompiler {
       String fallbackReason =
           FallbackPatternDetector.needsFallback(ast, result.strategy, backtrackNfa != null);
       if (fallbackReason != null) {
-        return fallbackOrThrow(pattern, fallbackReason, nameMap, options);
+        return compileChoicesOrThrow(pattern, fallbackReason, options);
       }
 
       // 4.5. Generic backreference patterns and lookaround patterns run on the priority-ordered
@@ -1873,7 +1825,7 @@ public class RuntimeCompiler {
           // originals whose capture half is PikeVM). Without this, the priority-aware retry
           // could produce a DFA for a capture-divergent shape (nullable-nullable captures,
           // anchors in quantifiers, lazy quantifiers) whose standalone routing is
-          // fallbackOrThrow — including lazy-RD shapes that today fall back to JDK.
+          // compileChoicesOrThrow — including lazy-RD shapes that today use choice bytecode.
           if (FallbackPatternDetector.needsFallback(
                   ast, PatternAnalyzer.MatchingStrategy.PIKEVM_CAPTURE)
               != null) {
@@ -1921,24 +1873,23 @@ public class RuntimeCompiler {
       // of the pattern fails after it ((x)?(a|ab)c(?(1)y)(?>q)? on "abc": PCRE matches 0..3, the
       // generator finds nothing).
       if (recursiveDescent && !rdOneWay) {
-        return fallbackOrThrow(
+        return compileChoicesOrThrow(
             pattern,
             "recursive-descent pattern with choice points in /"
                 + pattern
                 + "/: "
                 + backtrackRefusal,
-            nameMap,
             options);
       }
       // 3.6. PIKEVM_CAPTURE: cache the NFA + name map so every compile() call produces a fresh,
       // correctly-enriched PikeVMMatcher without re-parsing the pattern.
       // B16 guard: nullable group content under a nullable outer quantifier diverges even in PikeVM
       // (wrong last-iteration spans). This must be checked before the early return so patterns
-      // arriving via the StateExplosionException path still fall back to JDK.
+      // arriving via the StateExplosionException path still use choice bytecode.
       if (result.strategy == PatternAnalyzer.MatchingStrategy.PIKEVM_CAPTURE) {
         String pikeVmFallbackReason = FallbackPatternDetector.needsFallback(ast, result.strategy);
         if (pikeVmFallbackReason != null) {
-          return fallbackOrThrow(pattern, pikeVmFallbackReason, nameMap, options);
+          return compileChoicesOrThrow(pattern, pikeVmFallbackReason, options);
         }
         NFA pikeVmNfa = result.lazyNfa ? new ThompsonBuilder(true).build(ast, groupCount) : nfa;
         PIKEVM_NFA_CACHE.putIfAbsent(cacheKey, new PikeVMEntry(pikeVmNfa, nameMap));
@@ -1953,7 +1904,7 @@ public class RuntimeCompiler {
       if (result.strategy == PatternAnalyzer.MatchingStrategy.BITSTATE_CAPTURE) {
         String bitStateFallbackReason = FallbackPatternDetector.needsFallback(ast, result.strategy);
         if (bitStateFallbackReason != null) {
-          return fallbackOrThrow(pattern, bitStateFallbackReason, nameMap, options);
+          return compileChoicesOrThrow(pattern, bitStateFallbackReason, options);
         }
         NFA bitStateNfa = result.lazyNfa ? new ThompsonBuilder(true).build(ast, groupCount) : nfa;
         BITSTATE_NFA_CACHE.putIfAbsent(
@@ -1978,7 +1929,7 @@ public class RuntimeCompiler {
       // distinct patterns (epsilon vs \0, Group without atomic, Subroutine without the name).
       CachedStructure cached = rdOneWay ? null : STRUCTURE_CACHE.get(structHash);
       // Strategies whose generated method may exceed the JIT size limit and that overJitNative may
-      // replace (with JDK fallback allowed).
+      // replace (with choice bytecode allowed).
       boolean overJitNativeCandidate =
           nfa != null
               && (result.strategy == PatternAnalyzer.MatchingStrategy.DFA_UNROLLED
@@ -1994,13 +1945,7 @@ public class RuntimeCompiler {
         if (cached.verify == verifyHash) {
           if (options.has(ReggieOption.ALLOW_JDK_FALLBACK)
               && cached.largestMethodBytecodes > JIT_HUGE_METHOD_LIMIT) {
-            // The size gate applies to verified hits too: without this, a strict compile that
-            // cached an oversized class would hand it to a later fallback-enabled compile of the
-            // same structure — the very compile that opted into the faster JDK matcher. The
-            // overJitNative re-route of the cache-miss path below applies here too. One case
-            // differs from that path: when overJitNative returns null and the JDK cannot parse the
-            // pattern, this hit throws (fallbackOrThrow), while the miss path keeps the generated
-            // matcher.
+            // Apply the same JIT size check on verified cache hits.
             ReggieMatcher overJit =
                 overJitNative(
                     overJitNativeCandidate,
@@ -2015,7 +1960,7 @@ public class RuntimeCompiler {
             if (overJit != null) {
               return overJit;
             }
-            return fallbackOrThrow(pattern, OVER_JIT_LIMIT_REASON, nameMap, options);
+            return compileChoicesOrThrow(pattern, OVER_JIT_LIMIT_REASON, options);
           }
           matcherClass = cached.clazz; // verified structural match — safe to reuse
         } else {
@@ -2037,7 +1982,7 @@ public class RuntimeCompiler {
       if (matcherClass == null) {
         // 7. Cache miss (or collision): Generate bytecode and define hidden class
         if (totalDeadlineExceeded()) {
-          return fallbackOrThrow(pattern, totalDeadlineReason(), nameMap, options);
+          return compileChoicesOrThrow(pattern, totalDeadlineReason(), options);
         }
         byte[] bytecode;
         IndexOutOfBoundsException tooLarge = null;
@@ -2054,10 +1999,7 @@ public class RuntimeCompiler {
         boolean overJitLimit =
             options.has(ReggieOption.ALLOW_JDK_FALLBACK) && largestMethod > JIT_HUGE_METHOD_LIMIT;
         if (rdOneWay && (tooLarge != null || overJitLimit)) {
-          // Too large for one generated method or class, or too large to JIT where the JDK would be
-          // used
-          // instead: the JDK cannot parse a recursive-descent pattern, so run on the backtracker,
-          // as without the one-way route (steps 3.5 and 4.5)
+          // Try the backtracker when a recursive-descent method is too large.
           BacktrackEntry entry = null;
           try {
             backtrackNfa = new ThompsonBuilder(true, true).build(ast, groupCount);
@@ -2078,14 +2020,7 @@ public class RuntimeCompiler {
           }
           // Otherwise keep the generated (interpreted) matcher
         } else if (overJitLimit) {
-          // Generated method exceeds HotSpot's HugeMethodLimit (8000 bytecodes): the matcher
-          // would run INTERPRETED (find-jit-hugemethodlimit: measured 20.8x/17.8x penalty via
-          // -XX:-DontCompileHugeMethods on the same code). With JDK fallback allowed, the JDK
-          // matcher is faster than an interpreted generated one; without the option we keep
-          // the generated (correct, interpreted) matcher — the strict-compile contract
-          // (native-or-throw) is unchanged and the refusal set does not grow.
-          // A DFA, lazy-DFA or optimized-NFA strategy is first offered to overJitNative: the
-          // Laurikari/JDK split and BitState run without a size-bound generated method.
+          // Prefer compact native code over a method too large for the JIT.
           ReggieMatcher overJit =
               overJitNative(
                   overJitNativeCandidate,
@@ -2101,8 +2036,8 @@ public class RuntimeCompiler {
             return overJit;
           }
           try {
-            return fallbackOrThrow(pattern, OVER_JIT_LIMIT_REASON, nameMap, options);
-          } catch (UnsupportedPatternException jdkCannotParse) {
+            return compileChoicesOrThrow(pattern, OVER_JIT_LIMIT_REASON, options);
+          } catch (UnsupportedPatternException cannotEmitChoices) {
             // Keep the generated (interpreted) matcher, as without the option
           }
         }
@@ -2128,20 +2063,13 @@ public class RuntimeCompiler {
       // lazyFindMode, …) during matching and are not safe to share across threads or calls. The
       // factory also captures the name map so that each fresh instance is fully enriched without
       // re-parsing the pattern.
-      boolean nativeRichApi =
-          StrategyJdkClassifier.classifyJdkDependency(result.strategy)
-              == StrategyJdkClassifier.StrategyJdkClass.NATIVE;
       if (result.strategy.hasMutableMatchState()) {
-        NFA_CLASS_CACHE.putIfAbsent(
-            cacheKey, new NfaMatcherFactory(matcherClass, nameMap, nativeRichApi));
+        NFA_CLASS_CACHE.putIfAbsent(cacheKey, new NfaMatcherFactory(matcherClass, nameMap));
         // Return an enriched instance for this (first) call.
         return NFA_CLASS_CACHE.get(cacheKey).newInstance(pattern);
       }
 
       ReggieMatcher matcher = instantiateFromClass(matcherClass, pattern);
-      if (nativeRichApi) {
-        matcher.markNativeRichApi();
-      }
 
       // 9. Inject name map and wrap for named group support
       if (!nameMap.isEmpty()) {
@@ -2158,10 +2086,8 @@ public class RuntimeCompiler {
       // mitigates this via STATE_SPLIT_THRESHOLD bucket-helper splitting; hitting this path for a
       // DFA_SWITCH* strategy indicates a STATE_SPLIT_THRESHOLD bug in DFASwitchBytecodeGenerator.
       // Other generators (e.g. NFABytecodeGenerator) do not yet implement splitting and may still
-      // reach this path for extremely large alternations. Preserve drop-in behavior by falling back
-      // to java.util.regex, and include the generated method and bytecode size in the warning so
-      // the responsible generator can be identified and fixed.
-      return fallbackOrThrow(
+      // reach this path for extremely large alternations.
+      return compileChoicesOrThrow(
           pattern,
           "generated method too large: "
               + e.getClassName()
@@ -2170,37 +2096,22 @@ public class RuntimeCompiler {
               + e.getDescriptor()
               + " codeSize="
               + e.getCodeSize(),
-          null,
           options);
     } catch (ClassTooLargeException e) {
       // One method per node (RecursiveDescentBytecodeGenerator) can overflow the class constant
       // pool even when every method is within the limit
-      return fallbackOrThrow(
+      return compileChoicesOrThrow(
           pattern,
           "generated class too large: "
               + e.getClassName()
               + " constantPoolCount="
               + e.getConstantPoolCount(),
-          null,
           options);
     } catch (OutOfMemoryError oom) {
-      // Compile-scope memory backstop, mirroring SubsetConstructor's determinization OOM
-      // conversion: the partially-built structures (AST, NFA, emission buffers) are garbage on
-      // unwind. Adversarial patterns (e.g. 1000-lookahead cascades) previously exhausted
-      // multi-GB heaps during codegen and killed the host JVM; convert to the same graceful
-      // explosion path the time budget uses (JDK fallback or UnsupportedPatternException).
-      return fallbackOrThrow(
-          pattern,
-          "native compile exhausted memory (pattern too large to generate natively)",
-          null,
-          options);
+      throw new UnsupportedPatternException("Native compile exhausted memory", oom);
     } catch (RegexParser.UnsupportedPatternException | UnsupportedOperationException e) {
-      // Parse-time construct refusals (e.g. variable-width lookbehind) must honor
-      // ALLOW_JDK_FALLBACK like every engine-level refusal — the drop-in contract is zero
-      // functional refusals when the option is set. nameMap is unavailable here (the parse
-      // failed); the JDK fallback matcher serves groups from java.util.regex directly.
-      return fallbackOrThrow(
-          pattern, "Unsupported regex pattern: " + pattern + ": " + e.getMessage(), null, options);
+      return compileChoicesOrThrow(
+          pattern, "Unsupported regex pattern: " + pattern + ": " + e.getMessage(), options);
     } catch (UnsupportedPatternException e) {
       throw e;
     } catch (RegexParser.ParseException e) {
@@ -2452,7 +2363,7 @@ public class RuntimeCompiler {
     // captureless DFA serves boolean find, PikeVM serves captures with thread-priority give-back.
     // Hard RD features (subroutines, conditionals, quantified backrefs, lookaround) never produce
     // a captureless DFA — the availability check at the call site filters them — and the
-    // needsFallback guard keeps lazy-RD shapes on their JDK-fallback routing.
+    // needsFallback guard keeps lazy-RD shapes on their choice bytecode route.
     if (result.strategy == PatternAnalyzer.MatchingStrategy.RECURSIVE_DESCENT) {
       return true;
     }

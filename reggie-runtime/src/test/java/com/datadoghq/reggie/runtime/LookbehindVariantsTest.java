@@ -200,7 +200,7 @@ class LookbehindVariantsTest {
                 + "(?:25[0-5]|2[0-4][0-9]|[0-1]?[0-9]{1,2})[.]"
                 + "(?:25[0-5]|2[0-4][0-9]|[0-1]?[0-9]{1,2})"
                 + "(?![0-9])");
-    assertFalse(m instanceof JavaRegexFallbackMatcher);
+    assertFalse(m.isJdkFallback());
     assertTrue(m.find("client=10.202.82.195 status=200"));
     assertFalse(m.find("1110.202.82.195"));
     assertFalse(m.find("10.202.82.1957"));
@@ -245,7 +245,7 @@ class LookbehindVariantsTest {
   void lookbehindAlternationAllBranchesChecked() {
     // Exact reproduction from issue #30: (?<=a|b)c must match for both alternatives
     ReggieMatcher m = Reggie.compile("(?<=a|b)c");
-    assertFalse(m instanceof JavaRegexFallbackMatcher, "must be handled natively");
+    assertFalse(m.isJdkFallback(), "must be handled natively");
     assertTrue(m.find("ac"), "first alternative");
     assertTrue(m.find("bc"), "second alternative — was incorrectly false before fix");
     assertFalse(m.find("xc"), "no matching predecessor");

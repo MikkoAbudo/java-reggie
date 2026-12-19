@@ -127,7 +127,7 @@ class UnboundedQuantifierPrefixLoopTest {
   @MethodSource("groupCPatterns")
   void groupC_routesToNative(String pat, String in) {
     assertFalse(
-        Reggie.compile(pat) instanceof JavaRegexFallbackMatcher,
+        Reggie.compile(pat).isJdkFallback(),
         "\\Z pure-anchor alternation should route to native matcher: " + pat);
   }
 
@@ -161,7 +161,7 @@ class UnboundedQuantifierPrefixLoopTest {
   @MethodSource("groupDPatterns")
   void groupD_routesToNative(String pat, String in) {
     assertFalse(
-        Reggie.compile(pat) instanceof JavaRegexFallbackMatcher,
+        Reggie.compile(pat).isJdkFallback(),
         "simple quantified capturing-group alternation should route to native matcher: " + pat);
   }
 

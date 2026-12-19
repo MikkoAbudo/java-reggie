@@ -16,8 +16,8 @@
 package com.datadoghq.reggie.runtime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertSame;
 
 import com.datadoghq.reggie.Reggie;
 import com.datadoghq.reggie.ReggieFlags;
@@ -53,12 +53,9 @@ class FallbackPrefilterTest {
 
   @Test
   void fallbackIsNotWrapped() {
-    assertSame(JavaRegexFallbackMatcher.class, Reggie.compileAllowingFallback(PATTERN).getClass());
-    assertSame(
-        JavaRegexFallbackMatcher.class,
-        Reggie.compile(PATTERN, ReggieFlags.DOTALL, FALLBACK).getClass());
-    assertSame(
-        JavaRegexFallbackMatcher.class,
-        Reggie.cached("FallbackPrefilterTest", PATTERN, FALLBACK).getClass());
+    assertInstanceOf(CompiledRegex.class, Reggie.compileAllowingFallback(PATTERN));
+    assertInstanceOf(CompiledRegex.class, Reggie.compile(PATTERN, ReggieFlags.DOTALL, FALLBACK));
+    assertInstanceOf(
+        CompiledRegex.class, Reggie.cached("FallbackPrefilterTest", PATTERN, FALLBACK));
   }
 }

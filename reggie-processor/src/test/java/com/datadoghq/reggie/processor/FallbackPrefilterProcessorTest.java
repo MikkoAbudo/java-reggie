@@ -39,7 +39,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 /**
  * JDK-differential check that a {@code @RegexPattern} with {@code ALLOW_JDK_FALLBACK}, served by
- * the JDK fallback, is not narrowed by a prefilter built from reggie's own parse.
+ * choice bytecode, is not narrowed by a prefilter built from reggie's own parse.
  */
 class FallbackPrefilterProcessorTest {
 
@@ -53,6 +53,7 @@ class FallbackPrefilterProcessorTest {
         new URLClassLoader(new URL[] {out.toUri().toURL()}, getClass().getClassLoader())) {
       Object impl = loader.loadClass("gen.FP$Impl").getDeclaredConstructor().newInstance();
       ReggieMatcher r = (ReggieMatcher) impl.getClass().getMethod("m").invoke(impl);
+      assertTrue(r instanceof com.datadoghq.reggie.runtime.CompiledRegex);
       Matcher j = Pattern.compile(PATTERN).matcher(INPUT);
       String jdk = j.find() ? "[" + j.start() + "," + j.end() + ")" : "-";
       MatchResult mr = r.findMatchFrom(INPUT, 0);

@@ -16,19 +16,21 @@
 package com.datadoghq.reggie.runtime;
 
 import java.util.HashMap;
-import java.util.Objects;
 
-/**
- * Stateless parent for generated choice-point matchers. Every invocation owns its capture slots.
- */
+/** Stateless parent for generated choice-point matchers. Capture slots belong to the caller. */
 public abstract class CompiledRegex extends ReggieMatcher {
   private final int groups, size;
+  final String firstChars;
 
   protected CompiledRegex(String pattern, int groups, int size) {
+    this(pattern, groups, size, null);
+  }
+
+  protected CompiledRegex(String pattern, int groups, int size, String firstChars) {
     super(pattern);
+    this.firstChars = firstChars;
     this.groups = groups;
     this.size = size;
-    markNativeRichApi();
   }
 
   protected final void named(String name, int group) {
@@ -62,22 +64,12 @@ public abstract class CompiledRegex extends ReggieMatcher {
       boolean transparent,
       boolean anchoring,
       Operation op) {
-    Objects.checkFromToIndex(from, to, input.length());
-    Objects.checkFromToIndex(from, start, to);
-    Objects.requireNonNull(op);
-    var frame =
-        new RegexFrame(
-            input,
-            from,
-            to,
-            previous,
-            transparent,
-            anchoring,
-            op == Operation.MATCH,
-            groups + 1,
-            size);
-    frame.search(this, start, op == Operation.FIND);
-    return frame;
+    return newFrame().run(input, from, to, start, previous, transparent, anchoring, op);
+  }
+
+  /** Allocate independent capture storage for a single caller. */
+  public final RegexFrame newFrame() {
+    return new RegexFrame(this, size);
   }
 
   private MatchResult result(String input, int start, Operation op) {
@@ -89,7 +81,8 @@ public abstract class CompiledRegex extends ReggieMatcher {
 
   @Override
   public final boolean matches(String input) {
-    return match(input) != null;
+    return input != null
+        && run(input, 0, input.length(), 0, 0, false, true, Operation.MATCH).matched();
   }
 
   @Override
@@ -104,8 +97,9 @@ public abstract class CompiledRegex extends ReggieMatcher {
 
   @Override
   public final int findFrom(String input, int start) {
-    MatchResult m = findMatchFrom(input, start);
-    return m == null ? -1 : m.start();
+    if (input == null || start > input.length()) return -1;
+    int offset = Math.max(0, start);
+    return run(input, 0, input.length(), offset, offset, false, true, Operation.FIND).start(0);
   }
 
   @Override

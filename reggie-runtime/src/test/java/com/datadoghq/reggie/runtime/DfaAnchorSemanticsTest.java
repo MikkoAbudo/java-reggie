@@ -559,13 +559,13 @@ public class DfaAnchorSemanticsTest {
           "www.example.org\n",
           "a.b.net");
 
-  private static final String SPLIT_ROUTE = "LAURIKARI find / JDK matches (over JIT limit)";
+  private static final String SPLIT_ROUTE = "LAURIKARI find / bytecode matches (over JIT limit)";
 
   private static final String BITSTATE_ROUTE =
       "BITSTATE_CAPTURE (generated method over the JIT size limit)";
 
-  private static final String JDK_ROUTE =
-      "JAVA_FALLBACK: generated method exceeds HotSpot's JIT method-size limit";
+  private static final String CHOICE_ROUTE =
+      "CHOICE_BYTECODE: generated method exceeds HotSpot's JIT method-size limit";
 
   /**
    * With JDK fallback, a generated method over the JIT size limit is replaced by the Laurikari/JDK
@@ -582,14 +582,13 @@ public class DfaAnchorSemanticsTest {
       {OVER_JIT_LIMIT_PATTERNS[4], SPLIT_ROUTE},
       {OVER_JIT_LIMIT_PATTERNS[5], SPLIT_ROUTE},
       {"(?i)[a-z]{2,30}[a-z0-9]{2,30}\\d{2,30}$", BITSTATE_ROUTE},
-      {"(a)".repeat(300), JDK_ROUTE}
+      {"(a)".repeat(300), CHOICE_ROUTE}
     };
     List<String> wrong = new ArrayList<>();
     for (String[] e : expected) {
       String p = e[0];
       RuntimeCompiler.RoutingInfo info = RuntimeCompiler.describeRouting(p);
-      if (!info.routing.startsWith(e[1])
-          || info.matcher.isJdkFallback() != e[1].equals(JDK_ROUTE)) {
+      if (!info.routing.startsWith(e[1]) || info.matcher.isJdkFallback()) {
         wrong.add(p + " -> " + info.routing);
       }
       Pattern j = Pattern.compile(p);
@@ -646,7 +645,7 @@ public class DfaAnchorSemanticsTest {
           @Override
           public void close() {}
         };
-    Logger log = Logger.getLogger(JavaRegexFallbackMatcher.class.getName());
+    Logger log = Logger.getLogger(RuntimeCompiler.class.getName());
     log.addHandler(handler);
     try {
       RuntimeCompiler.clearCache();
@@ -658,9 +657,8 @@ public class DfaAnchorSemanticsTest {
           note != null && note.startsWith(SPLIT_ROUTE) && !split.isJdkFallback(),
           String.valueOf(note));
       assertEquals(List.of(), warnings);
-      assertTrue(RuntimeCompiler.compile("(a)".repeat(300), jdk).isJdkFallback());
-      assertEquals(1, warnings.size(), String.valueOf(warnings));
-      assertTrue(warnings.get(0).contains("JIT method-size limit"), warnings.get(0));
+      assertTrue(RuntimeCompiler.compile("(a)".repeat(300), jdk) instanceof CompiledRegex);
+      assertEquals(List.of(), warnings);
     } finally {
       log.removeHandler(handler);
     }

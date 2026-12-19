@@ -141,7 +141,7 @@ public class LookbehindAlternationTest {
   public void positiveLookbehindAlternation_usesNativeEngine() {
     ReggieMatcher m = Reggie.compile("(?<=a|b)c");
     assertFalse(
-        m instanceof JavaRegexFallbackMatcher,
+        m.isJdkFallback(),
         "(?<=a|b)c must be handled by the native Reggie engine, not java.util.regex fallback");
   }
 
@@ -150,7 +150,7 @@ public class LookbehindAlternationTest {
   public void negativeLookbehindAlternation_usesNativeEngine() {
     ReggieMatcher m = Reggie.compile("(?<!a|b)c");
     assertFalse(
-        m instanceof JavaRegexFallbackMatcher,
+        m.isJdkFallback(),
         "(?<!a|b)c must be handled by the native Reggie engine, not java.util.regex fallback");
   }
 
@@ -159,7 +159,7 @@ public class LookbehindAlternationTest {
   public void multiCharLookbehindAlternation_usesNativeEngine() {
     ReggieMatcher m = Reggie.compile("(?<=ab|cd)x");
     assertFalse(
-        m instanceof JavaRegexFallbackMatcher,
+        m.isJdkFallback(),
         "(?<=ab|cd)x must be handled by the native Reggie engine, not java.util.regex fallback");
   }
 }

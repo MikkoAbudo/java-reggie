@@ -45,7 +45,7 @@ import org.junit.jupiter.api.Test;
  */
 class OverJitSplitMatcherTest {
 
-  private static final String SPLIT_ROUTE = "LAURIKARI find / JDK matches (over JIT limit)";
+  private static final String SPLIT_ROUTE = "LAURIKARI find / bytecode matches (over JIT limit)";
 
   private static final ReggieOptions FALLBACK = ReggieOptions.builder().allowJdkFallback().build();
 

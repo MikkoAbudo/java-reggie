@@ -54,6 +54,10 @@ public class RegexParser {
     this.javaFlags = javaFlags;
   }
 
+  public boolean usesJavaSyntax() {
+    return javaFlags >= 0;
+  }
+
   public boolean needsBytecode() {
     return needsBytecode;
   }

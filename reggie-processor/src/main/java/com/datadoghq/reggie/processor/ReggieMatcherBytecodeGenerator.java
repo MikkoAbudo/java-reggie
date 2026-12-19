@@ -72,7 +72,6 @@ import com.datadoghq.reggie.codegen.parsing.GroupCounter;
 import com.datadoghq.reggie.codegen.parsing.RegexParser;
 import java.util.Map;
 import java.util.regex.Pattern;
-import java.util.regex.PatternSyntaxException;
 import org.objectweb.asm.*;
 
 /**
@@ -90,8 +89,6 @@ public class ReggieMatcherBytecodeGenerator {
     this.pcre = pcre;
   }
 
-  // The strategy selected for this pattern, recorded by generate() so callers (the annotation
-  // processor) can classify the JDK dependency and emit the compile-time hybrid warning.
   private PatternAnalyzer.MatchingStrategy resolvedStrategy;
 
   public ReggieMatcherBytecodeGenerator(String packageName, String className, String pattern) {
@@ -118,7 +115,7 @@ public class ReggieMatcherBytecodeGenerator {
     DELEGATE_PIKEVM,
     /** Runs on the runtime backtracker; see {@code BacktrackSupport#routesToBacktracker}. */
     DELEGATE_BACKTRACK,
-    DELEGATE_FALLBACK
+    JAVA_BYTECODE
   }
 
   /** Class-name suffix of the hybrid DFA half (appended to the matcher class name). */
@@ -139,46 +136,20 @@ public class ReggieMatcherBytecodeGenerator {
 
   /**
    * Resolves how to realize this pattern. Throws {@link UnsupportedOperationException} when the
-   * pattern requires JDK fallback and {@code allowJdkFallback} is false (build error). Populates
-   * {@link #resolvedStrategy()} as a side effect.
+   * pattern requires choice bytecode and {@code allowJavaBytecode} is false (build error).
+   * Populates {@link #resolvedStrategy()} as a side effect.
    */
-  public Realization resolveRealization(boolean allowJdkFallback) throws Exception {
-    return resolveRealization(allowJdkFallback, true);
+  public Realization resolveRealization(boolean allowJavaBytecode) throws Exception {
+    return resolveRealization(allowJavaBytecode, true);
   }
 
   /**
    * As {@link #resolveRealization(boolean)}; with {@code oneWayRoute} false the one-way
    * recursive-descent route is skipped; RegexPatternProcessor uses it when that class exceeds the
-   * JVM method size limit. A pattern java.util.regex cannot parse is never realized as {@link
-   * Realization#DELEGATE_FALLBACK}.
+   * JVM method size limit.
    */
-  public Realization resolveRealization(boolean allowJdkFallback, boolean oneWayRoute)
+  public Realization resolveRealization(boolean allowJavaBytecode, boolean oneWayRoute)
       throws Exception {
-    Realization realization = resolve(allowJdkFallback, oneWayRoute);
-    if (realization == Realization.DELEGATE_FALLBACK && !jdkParses(pattern)) {
-      throw new UnsupportedOperationException(noJdkFallback(pattern));
-    }
-    return realization;
-  }
-
-  /** Error message for a pattern that needs java.util.regex, which cannot parse it. */
-  static String noJdkFallback(String pattern) {
-    return "Pattern '"
-        + pattern
-        + "' requires java.util.regex fallback, but java.util.regex cannot parse it.";
-  }
-
-  /** Whether java.util.regex parses {@code pattern}. */
-  static boolean jdkParses(String pattern) {
-    try {
-      Pattern.compile(pattern);
-      return true;
-    } catch (PatternSyntaxException e) {
-      return false;
-    }
-  }
-
-  private Realization resolve(boolean allowJdkFallback, boolean oneWayRoute) throws Exception {
     RegexParser parser = new RegexParser(choices, pcre, -1);
     RegexNode ast = parser.parse(pattern);
     if (choices || parser.needsBytecode()) return Realization.CHOICE_BYTECODE;
@@ -191,8 +162,8 @@ public class ReggieMatcherBytecodeGenerator {
       // The counted-loop lowering runs in this build too, but only the runtime pipeline
       // executes the markers (BackrefBacktrackMatcher). No compile-time generator interprets
       // them — the markers would read as dead states and reject valid matches.
-      if (allowJdkFallback) {
-        return Realization.DELEGATE_FALLBACK;
+      if (allowJavaBytecode) {
+        return Realization.JAVA_BYTECODE;
       }
       throw new UnsupportedOperationException(
           "Pattern '"
@@ -218,18 +189,18 @@ public class ReggieMatcherBytecodeGenerator {
           FallbackPatternDetector.needsFallback(
               ast, PatternAnalyzer.MatchingStrategy.PIKEVM_CAPTURE);
       if (pikeVmFallbackReason != null) {
-        if (allowJdkFallback) {
-          return Realization.DELEGATE_FALLBACK;
+        if (allowJavaBytecode) {
+          return Realization.JAVA_BYTECODE;
         }
         throw new UnsupportedOperationException(
             "Pattern '"
                 + pattern
-                + "' requires java.util.regex fallback (strategy "
+                + "' requires choice bytecode (strategy "
                 + result.strategy
                 + "): "
                 + pikeVmFallbackReason
-                + ". Add options = ReggieOption.ALLOW_JDK_FALLBACK to @RegexPattern to permit a"
-                + " delegating stub, or use Reggie.compile() at runtime.");
+                + ". Add options = ReggieOption.ALLOW_JDK_FALLBACK to @RegexPattern to generate"
+                + " choice bytecode.");
       }
       return Realization.DELEGATE_PIKEVM;
     }
@@ -241,7 +212,7 @@ public class ReggieMatcherBytecodeGenerator {
     // Mirrors RuntimeCompiler step 4.5: patterns whose generated engine diverges from
     // java.util.regex run on the backtracker when it supports them. The DFA-level refusals
     // (anchor dilution, alternation-priority conflict, capture ambiguity) precede that step there
-    // and stay with needsJdk here.
+    // and stay with needsJavaBytecode here.
     boolean backtrackerRuns = false;
     String backtrackRefusal = "the backtracking engine does not route strategy " + result.strategy;
     if (!result.anchorConditionDiluted
@@ -266,30 +237,30 @@ public class ReggieMatcherBytecodeGenerator {
       if (backtrackFallbackReason == null) {
         return Realization.DELEGATE_BACKTRACK;
       }
-      if (allowJdkFallback) {
-        return Realization.DELEGATE_FALLBACK;
+      if (allowJavaBytecode) {
+        return Realization.JAVA_BYTECODE;
       }
       throw new UnsupportedOperationException(
           "Pattern '"
               + pattern
-              + "' requires java.util.regex fallback (strategy "
+              + "' requires choice bytecode (strategy "
               + result.strategy
               + "): "
               + backtrackFallbackReason
-              + ". Add options = ReggieOption.ALLOW_JDK_FALLBACK to @RegexPattern to permit a"
-              + " delegating stub, or use Reggie.compile() at runtime.");
+              + ". Add options = ReggieOption.ALLOW_JDK_FALLBACK to @RegexPattern to generate"
+              + " choice bytecode.");
     }
-    if (needsJdk(ast, result)) {
-      if (allowJdkFallback) {
-        return Realization.DELEGATE_FALLBACK;
+    if (needsJavaBytecode(ast, result)) {
+      if (allowJavaBytecode) {
+        return Realization.JAVA_BYTECODE;
       }
       throw new UnsupportedOperationException(
           "Pattern '"
               + pattern
-              + "' requires java.util.regex fallback (strategy "
+              + "' requires choice bytecode (strategy "
               + result.strategy
-              + "). Add options = ReggieOption.ALLOW_JDK_FALLBACK to @RegexPattern to permit a"
-              + " delegating stub, or use Reggie.compile() at runtime.");
+              + "). Add options = ReggieOption.ALLOW_JDK_FALLBACK to @RegexPattern to generate"
+              + " choice bytecode.");
     }
     if (hybridPlan(analyzer, ast, nfa, result, groupCount) != null) {
       return Realization.HYBRID;
@@ -298,17 +269,17 @@ public class ReggieMatcherBytecodeGenerator {
     // point when the rest of the pattern fails after it, so such a pattern is not generated.
     if (result.strategy == PatternAnalyzer.MatchingStrategy.RECURSIVE_DESCENT
         && !rdOneWay(ast, result)) {
-      if (allowJdkFallback) {
-        return Realization.DELEGATE_FALLBACK;
+      if (allowJavaBytecode) {
+        return Realization.JAVA_BYTECODE;
       }
       throw new UnsupportedOperationException(
           "Pattern '"
               + pattern
-              + "' requires java.util.regex fallback: recursive-descent pattern with choice"
+              + "' requires choice bytecode: recursive-descent pattern with choice"
               + " points: "
               + backtrackRefusal
-              + ". Add options = ReggieOption.ALLOW_JDK_FALLBACK to @RegexPattern to permit a"
-              + " delegating stub, or use Reggie.compile() at runtime.");
+              + ". Add options = ReggieOption.ALLOW_JDK_FALLBACK to @RegexPattern to generate"
+              + " choice bytecode.");
     }
     return Realization.NATIVE;
   }
@@ -316,10 +287,12 @@ public class ReggieMatcherBytecodeGenerator {
   private static boolean rdOneWay(RegexNode ast, PatternAnalyzer.MatchingStrategyResult result) {
     return result.strategy == PatternAnalyzer.MatchingStrategy.RECURSIVE_DESCENT
         && RecursiveDescentChoiceAnalysis.isOneWay(ast)
-        && !needsJdk(ast, result); // needsJdk includes needsFallback(ast, strategy, false)
+        && !needsJavaBytecode(
+            ast, result); // needsJavaBytecode includes needsFallback(ast, strategy, false)
   }
 
-  private static boolean needsJdk(RegexNode ast, PatternAnalyzer.MatchingStrategyResult result) {
+  private static boolean needsJavaBytecode(
+      RegexNode ast, PatternAnalyzer.MatchingStrategyResult result) {
     return result.anchorConditionDiluted
         || result.alternationPriorityConflict
         || result.captureAmbiguous
@@ -348,7 +321,7 @@ public class ReggieMatcherBytecodeGenerator {
         || nfa.hasCountedLoops()
         || result.strategy == PatternAnalyzer.MatchingStrategy.PIKEVM_CAPTURE
         || result.strategy == PatternAnalyzer.MatchingStrategy.BITSTATE_CAPTURE
-        || needsJdk(ast, result)) {
+        || needsJavaBytecode(ast, result)) {
       return null;
     }
     PatternAnalyzer.MatchingStrategyResult dfaResult = analyzer.analyzeAndRecommend(true);
@@ -412,6 +385,12 @@ public class ReggieMatcherBytecodeGenerator {
     return parser.getGroupNameMap();
   }
 
+  byte[] generateJavaBytecode() throws RegexParser.ParseException {
+    var parser = new RegexParser(true, false, Pattern.UNICODE_CASE);
+    var ast = parser.parse(pattern);
+    return new ChoiceBytecodeGenerator(className, parser).generate(ast, pattern);
+  }
+
   /**
    * Generate the complete bytecode for the matcher class. Pipeline: Pattern → Parser → AST →
    * Thompson NFA → Strategy → Bytecode
@@ -421,8 +400,7 @@ public class ReggieMatcherBytecodeGenerator {
     RegexParser parser = new RegexParser(choices, pcre, -1);
     RegexNode ast = parser.parse(pattern);
     if (choices || parser.needsBytecode())
-      return new ChoiceBytecodeGenerator(className, parser.groupCount(), parser.getGroupNameMap())
-          .generate(ast, pattern);
+      return new ChoiceBytecodeGenerator(className, parser).generate(ast, pattern);
     Map<String, Integer> nameMap = parser.getGroupNameMap();
 
     // 2. Build NFA using Thompson construction (greedy, lazyAware=false).
@@ -456,14 +434,13 @@ public class ReggieMatcherBytecodeGenerator {
     this.resolvedStrategy = strategy;
 
     // Reject patterns with known engine bugs at compile time — emitting buggy bytecode is worse
-    // than a build failure. Use Reggie.compile() for runtime compilation with automatic fallback.
+    // than a build failure. Use Reggie.compile() with the BYTECODE option.
     if (result.anchorConditionDiluted) {
       throw new UnsupportedOperationException(
           "Pattern '"
               + pattern
               + "' cannot be compiled at annotation-processing time: anchor condition diluted in"
-              + " DFA construction. Use Reggie.compile() for runtime compilation with automatic"
-              + " fallback.");
+              + " DFA construction. Use Reggie.compile() with the BYTECODE option.");
     }
     if (result.alternationPriorityConflict) {
       throw new UnsupportedOperationException(
@@ -471,7 +448,7 @@ public class ReggieMatcherBytecodeGenerator {
               + pattern
               + "' cannot be compiled at annotation-processing time: alternation priority"
               + " conflict — DFA longest-match vs NFA first-alternative semantics. Use"
-              + " Reggie.compile() for runtime compilation with automatic fallback.");
+              + " Reggie.compile() with the BYTECODE option.");
     }
     if (result.captureAmbiguous) {
       throw new UnsupportedOperationException(
@@ -479,7 +456,7 @@ public class ReggieMatcherBytecodeGenerator {
               + pattern
               + "' cannot be compiled at annotation-processing time: capture-ambiguous group"
               + " bindings — the DFA cannot determine the correct group spans. Use"
-              + " Reggie.compile() for runtime compilation with automatic fallback.");
+              + " Reggie.compile() with the BYTECODE option.");
     }
     if (strategy == PatternAnalyzer.MatchingStrategy.PIKEVM_CAPTURE
         || strategy == PatternAnalyzer.MatchingStrategy.BITSTATE_CAPTURE) {
@@ -502,23 +479,18 @@ public class ReggieMatcherBytecodeGenerator {
               + pattern
               + "' cannot be compiled at annotation-processing time: "
               + fallbackReason
-              + ". Use Reggie.compile() for runtime compilation with automatic fallback.");
+              + ". Use Reggie.compile() with the BYTECODE option.");
     }
 
-    // Reject FULL_FALLBACK strategies at compile time. The runtime path routes these to
-    // JavaRegexFallbackMatcher (which is correct), but @RegexPattern generates a fixed class that
-    // cannot fall back at runtime, so emitting the native bytecode here would ship a
-    // known-incorrect
-    // matcher (e.g. the lookahead boolean engine is wrong). Fail the build instead.
+    // Do not emit a specialized strategy that cannot provide the requested semantics.
     if (StrategyJdkClassifier.classifyJdkDependency(strategy)
         == StrategyJdkClassifier.StrategyJdkClass.FULL_FALLBACK) {
       throw new UnsupportedOperationException(
           "Pattern '"
               + pattern
-              + "' cannot be compiled at annotation-processing time: it requires java.util.regex"
-              + " fallback (strategy "
+              + "' cannot be compiled at annotation-processing time: it requires choice bytecode (strategy "
               + strategy
-              + "). Use Reggie.compile() for runtime compilation with automatic fallback.");
+              + "). Use Reggie.compile() with the BYTECODE option.");
     }
 
     // Quantified capturing groups need POSIX last-match spans, which the tagged DFA does not
@@ -580,10 +552,7 @@ public class ReggieMatcherBytecodeGenerator {
             || strategy == PatternAnalyzer.MatchingStrategy.SPECIALIZED_LITERAL_LOOKAHEADS
             || strategy == PatternAnalyzer.MatchingStrategy.LAZY_DFA;
     boolean needsRecursiveDescent = strategy == PatternAnalyzer.MatchingStrategy.RECURSIVE_DESCENT;
-    boolean nativeRichApi =
-        StrategyJdkClassifier.classifyJdkDependency(strategy)
-            == StrategyJdkClassifier.StrategyJdkClass.NATIVE;
-    generateConstructor(cw, needsNFAState, needsRecursiveDescent, nfa, nameMap, nativeRichApi);
+    generateConstructor(cw, needsNFAState, needsRecursiveDescent, nfa, nameMap);
 
     // Generate methods based on strategy
     switch (strategy) {
@@ -1216,8 +1185,7 @@ public class ReggieMatcherBytecodeGenerator {
       boolean needsNFAState,
       boolean needsRecursiveDescent,
       NFA nfa,
-      Map<String, Integer> nameMap,
-      boolean nativeRichApi) {
+      Map<String, Integer> nameMap) {
     MethodVisitor mv = cw.visitMethod(ACC_PUBLIC, "<init>", "()V", null, null);
     mv.visitCode();
 
@@ -1257,18 +1225,6 @@ public class ReggieMatcherBytecodeGenerator {
           "com/datadoghq/reggie/runtime/ReggieMatcher",
           "initRecursiveState",
           "(I)V",
-          false);
-    }
-
-    // Mark NATIVE-classified matchers so the ReggieMatcher backstop can detect a generator/
-    // classification drift if they ever build the java.util.regex rich-API delegate.
-    if (nativeRichApi) {
-      mv.visitVarInsn(ALOAD, 0); // this
-      mv.visitMethodInsn(
-          INVOKEVIRTUAL,
-          "com/datadoghq/reggie/runtime/ReggieMatcher",
-          "markNativeRichApi",
-          "()V",
           false);
     }
 

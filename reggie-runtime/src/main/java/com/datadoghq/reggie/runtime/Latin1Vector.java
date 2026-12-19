@@ -16,6 +16,7 @@
 package com.datadoghq.reggie.runtime;
 
 import jdk.incubator.vector.ByteVector;
+import jdk.incubator.vector.VectorMask;
 import jdk.incubator.vector.VectorOperators;
 import jdk.incubator.vector.VectorSpecies;
 
@@ -40,6 +41,76 @@ final class Latin1Vector {
       if ((b >= (low & 255) && b <= (high & 255)) != negated) return i;
     }
     return -1;
+  }
+
+  /** Return the first matching lane, or the start of the incomplete tail. */
+  static int findRanges(byte[] bytes, int start, int end, char[] ranges) {
+    int i = start;
+    for (; i <= end - SPECIES.length(); i += SPECIES.length()) {
+      var chunk = ByteVector.fromArray(SPECIES, bytes, i);
+      var hits = VectorMask.fromLong(SPECIES, 0);
+      for (int j = 0; j < ranges.length; j += 2) {
+        byte low = (byte) ranges[j];
+        hits =
+            hits.or(
+                chunk.sub(low).compare(VectorOperators.UNSIGNED_LE, (byte) (ranges[j + 1] - low)));
+      }
+      if (hits.anyTrue()) return i + hits.firstTrue();
+    }
+    return i;
+  }
+
+  static int scanRanges(StringView view, int start, int end, String bounds, boolean skipMatching) {
+    if (!view.isLatin1()) return scanUtf16(view, start, end, bounds, skipMatching);
+    int i = start;
+    for (; i <= end - SPECIES.length(); i += SPECIES.length()) {
+      var chunk = ByteVector.fromArray(SPECIES, view.bytes, view.getOffset() + i);
+      var hits = VectorMask.fromLong(SPECIES, 0);
+      for (int j = 0; j < bounds.length(); j += 2) {
+        byte low = (byte) bounds.charAt(j);
+        hits =
+            hits.or(
+                chunk
+                    .sub(low)
+                    .compare(VectorOperators.UNSIGNED_LE, (byte) (bounds.charAt(j + 1) - low)));
+      }
+      var stop = skipMatching ? hits.not() : hits;
+      if (stop.anyTrue()) return i + stop.firstTrue();
+    }
+    return i;
+  }
+
+  private static final VectorSpecies<Short> UTF16 = SPECIES.withLanes(short.class);
+
+  private static int scanUtf16(
+      StringView view, int start, int end, String bounds, boolean skipMatching) {
+    int i = start;
+    for (; i <= end - UTF16.length(); i += UTF16.length()) {
+      var chunk =
+          ByteVector.fromArray(SPECIES, view.bytes, view.getOffset() + 2 * i).reinterpretAsShorts();
+      var hits = VectorMask.fromLong(UTF16, 0);
+      for (int j = 0; j < bounds.length(); j += 2) {
+        short low = (short) bounds.charAt(j);
+        hits =
+            hits.or(
+                chunk
+                    .sub(low)
+                    .compare(VectorOperators.UNSIGNED_LE, (short) (bounds.charAt(j + 1) - low)));
+      }
+      var stop = skipMatching ? hits.not() : hits;
+      if (stop.anyTrue()) return i + stop.firstTrue();
+    }
+    return i;
+  }
+
+  static int findFirstOf(byte[] bytes, int start, int end, byte a, byte b, byte c, byte d) {
+    int i = start;
+    for (; i <= end - SPECIES.length(); i += SPECIES.length()) {
+      var chunk = ByteVector.fromArray(SPECIES, bytes, i);
+      var hits = chunk.eq(a).or(chunk.eq(b)).or(chunk.eq(c)).or(chunk.eq(d));
+      if (hits.anyTrue()) return i + hits.firstTrue();
+    }
+    return i;
   }
 
   static int findHex(byte[] bytes, int start, int end) {

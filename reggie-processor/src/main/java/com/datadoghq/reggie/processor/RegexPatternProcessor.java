@@ -199,28 +199,23 @@ public class RegexPatternProcessor extends AbstractProcessor {
     var options = Arrays.asList(annotation.options());
     boolean pcre = options.contains(ReggieOption.PCRE);
     boolean choices = pcre || options.contains(ReggieOption.BYTECODE);
-    boolean allowJdkFallback = !choices && options.contains(ReggieOption.ALLOW_JDK_FALLBACK);
+    boolean allowJavaBytecode = !choices && options.contains(ReggieOption.ALLOW_JDK_FALLBACK);
     ReggieMatcherBytecodeGenerator generator =
         new ReggieMatcherBytecodeGenerator(packageName, matcherClassName, pattern);
     if (choices) generator.generateChoices(pcre);
     ReggieMatcherBytecodeGenerator.Realization realization;
     try {
-      realization = generator.resolveRealization(allowJdkFallback);
+      realization = generator.resolveRealization(allowJavaBytecode);
     } catch (UnsupportedPatternException e) {
-      // The runtime routes parser-refused patterns to the fallback; mirror that here.
-      if (!allowJdkFallback) {
+      // The Java syntax parser handles additional escapes and flags.
+      if (!allowJavaBytecode) {
         messager.printMessage(
             Diagnostic.Kind.ERROR,
             "Unsupported pattern '" + pattern + "': " + e.getMessage(),
             method);
         return null;
       }
-      if (!ReggieMatcherBytecodeGenerator.jdkParses(pattern)) {
-        messager.printMessage(
-            Diagnostic.Kind.ERROR, ReggieMatcherBytecodeGenerator.noJdkFallback(pattern), method);
-        return null;
-      }
-      realization = ReggieMatcherBytecodeGenerator.Realization.DELEGATE_FALLBACK;
+      realization = ReggieMatcherBytecodeGenerator.Realization.JAVA_BYTECODE;
     } catch (ParseException e) {
       messager.printMessage(
           Diagnostic.Kind.ERROR, "Invalid pattern '" + pattern + "': " + e.getMessage(), method);
@@ -231,8 +226,12 @@ public class RegexPatternProcessor extends AbstractProcessor {
       return null;
     }
 
-    if (realization == ReggieMatcherBytecodeGenerator.Realization.CHOICE_BYTECODE) {
-      byte[] bytes = generator.generate();
+    if (realization == ReggieMatcherBytecodeGenerator.Realization.CHOICE_BYTECODE
+        || realization == ReggieMatcherBytecodeGenerator.Realization.JAVA_BYTECODE) {
+      byte[] bytes =
+          realization == ReggieMatcherBytecodeGenerator.Realization.JAVA_BYTECODE
+              ? generator.generateJavaBytecode()
+              : generator.generate();
       FileObject classFile =
           processingEnv.getFiler().createClassFile(packageName + "." + matcherClassName);
       try (OutputStream os = classFile.openOutputStream()) {
@@ -248,7 +247,7 @@ public class RegexPatternProcessor extends AbstractProcessor {
         // As RuntimeCompiler: a one-way recursive-descent class over the method or class size limit
         // runs
         // on the backtracker when it supports the pattern.
-        if (generator.resolveRealization(allowJdkFallback, false)
+        if (generator.resolveRealization(allowJavaBytecode, false)
             != ReggieMatcherBytecodeGenerator.Realization.DELEGATE_BACKTRACK) {
           throw e;
         }
@@ -258,29 +257,8 @@ public class RegexPatternProcessor extends AbstractProcessor {
 
     if (realization == ReggieMatcherBytecodeGenerator.Realization.NATIVE) {
 
-      // Loud compile-time warning for RICH_API_HYBRID patterns: native boolean matching, but the
-      // rich MatchResult API (match/findMatch/findMatchFrom/matchBounded) delegates to
-      // java.util.regex. These are fully correct at compile time (native correct booleans +
-      // JDK-correct group extraction via the base defaults), so we still generate.
       com.datadoghq.reggie.codegen.analysis.PatternAnalyzer.MatchingStrategy strategy =
           generator.resolvedStrategy();
-      com.datadoghq.reggie.codegen.analysis.StrategyJdkClassifier.StrategyJdkClass jdkClass =
-          com.datadoghq.reggie.codegen.analysis.StrategyJdkClassifier.classifyJdkDependency(
-              strategy);
-      if (jdkClass
-          == com.datadoghq.reggie.codegen.analysis.StrategyJdkClassifier.StrategyJdkClass
-              .RICH_API_HYBRID) {
-        messager.printMessage(
-            Diagnostic.Kind.MANDATORY_WARNING,
-            "@RegexPattern '"
-                + pattern
-                + "' compiles to a HYBRID matcher: native boolean matching but group extraction"
-                + " (match/findMatch) delegates to java.util.regex (strategy "
-                + strategy
-                + ").",
-            method);
-      }
-
       // Write bytecode to .class file
       String qualifiedName = packageName + "." + matcherClassName;
       FileObject classFile = processingEnv.getFiler().createClassFile(qualifiedName);
@@ -326,15 +304,7 @@ public class RegexPatternProcessor extends AbstractProcessor {
       String encodedNames = encodeNameMap(generator.resolvedNameMap());
       return ImplClassBytecodeGenerator.MethodInfo.backtrack(methodName, pattern, encodedNames);
     } else {
-      // DELEGATE_FALLBACK
-      messager.printMessage(
-          Diagnostic.Kind.MANDATORY_WARNING,
-          "@RegexPattern '"
-              + pattern
-              + "' compiles to a JDK-delegating stub (java.util.regex at runtime) because"
-              + " ALLOW_JDK_FALLBACK is set.",
-          method);
-      return ImplClassBytecodeGenerator.MethodInfo.fallback(methodName, pattern);
+      throw new IllegalStateException("Unknown matcher realization: " + realization);
     }
   }
 
@@ -418,44 +388,5 @@ public class RegexPatternProcessor extends AbstractProcessor {
       messager.printMessage(
           Diagnostic.Kind.ERROR, "Failed to generate service provider file: " + e.getMessage());
     }
-  }
-
-  private void generateSimpleMatching(PrintWriter out, String pattern) {
-    // For PoC: Handle simple patterns like \d{3}-\d{3}-\d{4} (phone number)
-    if (pattern.matches("\\\\d\\{\\d+\\}(-\\\\d\\{\\d+\\})*")) {
-      // Parse the pattern to extract digit counts
-      String[] parts = pattern.split("-");
-      out.println("        int pos = 0;");
-
-      for (int i = 0; i < parts.length; i++) {
-        String part = parts[i];
-        // Extract digit count from \d{n}
-        int count = Integer.parseInt(part.replaceAll("\\D", ""));
-
-        if (i > 0) {
-          out.println(
-              "        if (pos >= input.length() || input.charAt(pos) != '-') return false;");
-          out.println("        pos++;");
-        }
-
-        out.println("        if (pos + " + count + " > input.length()) return false;");
-        out.println("        for (int i = 0; i < " + count + "; i++) {");
-        out.println("            if (!Character.isDigit(input.charAt(pos++))) return false;");
-        out.println("        }");
-      }
-
-      out.println("        return pos == input.length();");
-    } else {
-      // Fallback
-      out.println("        return java.util.regex.Pattern.matches(PATTERN, input);");
-    }
-  }
-
-  private String toJavaString(String s) {
-    return "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
-  }
-
-  private String escapeJavaDoc(String s) {
-    return s.replace("*/", "*\\/");
   }
 }

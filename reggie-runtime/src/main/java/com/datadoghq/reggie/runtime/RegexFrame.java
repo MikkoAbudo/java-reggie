@@ -15,20 +15,24 @@
  */
 package com.datadoghq.reggie.runtime;
 
+import com.datadoghq.reggie.runtime.CompiledRegex.Operation;
 import java.util.Arrays;
+import java.util.Objects;
 
 /**
- * One invocation of a compiled expression. Only choices and call returns store resume labels; the
- * generated method contains the matching instructions and all forward branches.
+ * Mutable storage for one matcher. Only choices and call returns store resume labels; the generated
+ * method contains the matching instructions and all forward branches.
  */
 public final class RegexFrame extends RegexInput {
   private static final int MARK = -1, PRUNE = -2, SKIP = -3, THEN = -4, COMMIT = -5, BRANCH = -6;
   private final int groups;
   private int[] slots;
   private Choice choices;
+  private AtomicCaptures committed;
   private Scope scope;
   private int nextStart;
-  private final boolean full;
+  private boolean full;
+  private final CompiledRegex regex;
 
   private record Choice(
       int target,
@@ -51,43 +55,64 @@ public final class RegexFrame extends RegexInput {
       Choice before,
       Scope parent) {}
 
-  RegexFrame(
+  RegexFrame(CompiledRegex regex, int size) {
+    this.regex = regex;
+    groups = regex.groupCount() + 1;
+    slots = new int[size];
+    slots[0] = -1;
+  }
+
+  /** Replace the previous captures and start a new search with fresh step limits. */
+  public RegexFrame run(
       CharSequence input,
       int from,
       int to,
+      int start,
       int previous,
       boolean transparent,
       boolean anchoring,
-      boolean full,
-      int groups,
-      int size) {
-    super(input, from, to, previous, transparent, anchoring);
-    this.full = full;
-    this.groups = groups;
-    slots = new int[size];
+      Operation op) {
+    Objects.checkFromToIndex(from, to, input.length());
+    Objects.checkFromToIndex(from, start, to);
+    Objects.requireNonNull(op);
+    resetInput(input, from, to, previous, transparent, anchoring);
+    full = op == Operation.MATCH;
+    try {
+      search(start, op == Operation.FIND);
+      return this;
+    } finally {
+      choices = null;
+      scope = null;
+      this.input = null;
+      committed = null;
+    }
   }
 
-  boolean search(CompiledRegex regex, int start, boolean find) {
+  private void search(int start, boolean find) {
     for (int i = start; i <= to; i = nextStart) {
+      if (find && regex.firstChars != null && to - i >= 64 && input instanceof String text) {
+        i = SWARHelper.findNextInRanges(text, i, to, regex.firstChars);
+        if (i < 0) break;
+      }
       beginAttempt();
       pos = i;
       nextStart = i + 1;
       low = from;
       high = to;
       Arrays.fill(slots, -1);
+      if (committed != null) committed.restore(slots);
       slots[0] = i;
       boolean found = regex.execute(this);
       choices = null;
       scope = null;
       if (found) {
         slots[1] = pos;
-        return true;
+        return;
       }
       if (!find || nextStart < 0) break;
     }
     if (find) hitEnd = true;
     slots[0] = -1;
-    return false;
   }
 
   public boolean matched() {
@@ -209,6 +234,7 @@ public final class RegexFrame extends RegexInput {
         }
         default -> {
           slots = c.slots;
+          if (committed != null) committed.restore(slots);
           scope = c.scope;
           pos = c.position;
           low = c.low;
@@ -223,6 +249,15 @@ public final class RegexFrame extends RegexInput {
   public void initLoop(int slot) {
     slots[slot] = 0;
     slots[slot + 1] = -1;
+  }
+
+  /** Java loops with alternative group bodies exit after an empty iteration even below min. */
+  public boolean repeatGroup(int slot, int min, int max, boolean greedy, int resume) {
+    if (slots[slot + 1] == pos) {
+      tick();
+      return false;
+    }
+    return repeat(slot, min, max, greedy, resume);
   }
 
   public boolean repeat(int slot, int min, int max, boolean greedy, int resume) {
@@ -241,6 +276,12 @@ public final class RegexFrame extends RegexInput {
 
   public void enter() {
     scope = new Scope(-1, -1, pos, null, low, high, choices, scope);
+  }
+
+  /** Java keeps captures from a completed atomic body even if an outer branch fails. */
+  public void commitCaptures(int first, int limit) {
+    if (committed == null) committed = new AtomicCaptures(groups);
+    committed.save(slots, first, limit);
   }
 
   public void atomicEnd() {

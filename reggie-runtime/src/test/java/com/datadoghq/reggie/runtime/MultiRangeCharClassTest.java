@@ -184,4 +184,16 @@ class MultiRangeCharClassTest {
     assertEquals(3, bounds[0]);
     assertEquals(6, bounds[1]);
   }
+
+  @Test
+  void firstCandidateAfterPrefix() {
+    for (String regex : new String[] {"[-_0-9]abc", "[!@_~]abc", "[a-cQ-T3-6]abc"}) {
+      var matcher = Reggie.compile(regex);
+      for (String ch : new String[] {"!", "_", "~", "4", "T", "b", "@", "Ω"}) {
+        String text = "x".repeat(129) + ch + "abc";
+        var oracle = java.util.regex.Pattern.compile(regex).matcher(text);
+        assertEquals(oracle.find() ? oracle.start() : -1, matcher.findFrom(text, 1), regex + ch);
+      }
+    }
+  }
 }

@@ -34,8 +34,7 @@ import org.junit.jupiter.api.Test;
  * </ul>
  *
  * <p>These tests verify that Reggie produces the same results as java.util.regex. Currently these
- * patterns are routed to JDK fallback via the hasAnchorInQuantifier guard in
- * FallbackPatternDetector.
+ * patterns use choice bytecode via the hasAnchorInQuantifier guard in FallbackPatternDetector.
  */
 class AnchorInQuantifierTest {
 
@@ -56,76 +55,76 @@ class AnchorInQuantifierTest {
   }
 
   @Test
-  void dollarTwo_routedToFallback() {
-    // ${2} is routed to JDK fallback — verify it agrees with JDK
+  void dollarTwo_usesChoiceBytecode() {
+    // ${2} uses choice bytecode — verify it agrees with JDK
     ReggieMatcher m = Reggie.compile("${2}", WITH_FALLBACK);
-    assertTrue(m.isJdkFallback(), "${2} must be routed to JDK fallback");
+    assertTrue(m instanceof CompiledRegex, "${2} must use choice bytecode");
     assertEquals(jdkMatches("${2}", ""), m.matches(""), "must match JDK for empty string");
     assertEquals(jdkFind("${2}", "hello"), m.find("hello"), "must match JDK for 'hello'");
   }
 
   @Test
-  void dollarZeroToTwo_routedToFallback() {
-    // ${0,2} is routed to JDK fallback — verify it agrees with JDK
+  void dollarZeroToTwo_usesChoiceBytecode() {
+    // ${0,2} uses choice bytecode — verify it agrees with JDK
     ReggieMatcher m = Reggie.compile("${0,2}", WITH_FALLBACK);
-    assertTrue(m.isJdkFallback(), "${0,2} must be routed to JDK fallback");
+    assertTrue(m instanceof CompiledRegex, "${0,2} must use choice bytecode");
     assertEquals(jdkFind("${0,2}", "hello"), m.find("hello"), "must match JDK for 'hello'");
     assertEquals(jdkFind("${0,2}", ""), m.find(""), "must match JDK for empty string");
     assertEquals(jdkMatches("${0,2}", ""), m.matches(""), "must match JDK matches() for empty");
   }
 
   @Test
-  void dollarPlus_routedToFallback() {
-    // $+ is routed to JDK fallback — verify it agrees with JDK
+  void dollarPlus_usesChoiceBytecode() {
+    // $+ uses choice bytecode — verify it agrees with JDK
     ReggieMatcher m = Reggie.compile("$+", WITH_FALLBACK);
-    assertTrue(m.isJdkFallback(), "$+ must be routed to JDK fallback");
+    assertTrue(m instanceof CompiledRegex, "$+ must use choice bytecode");
     assertEquals(jdkFind("$+", "hello"), m.find("hello"), "must match JDK for 'hello'");
     assertEquals(jdkMatches("$+", ""), m.matches(""), "must match JDK matches() for empty");
   }
 
   @Test
-  void dollarStar_routedToFallback() {
-    // $* is routed to JDK fallback — verify it agrees with JDK
+  void dollarStar_usesChoiceBytecode() {
+    // $* uses choice bytecode — verify it agrees with JDK
     ReggieMatcher m = Reggie.compile("$*", WITH_FALLBACK);
-    assertTrue(m.isJdkFallback(), "$* must be routed to JDK fallback");
+    assertTrue(m instanceof CompiledRegex, "$* must use choice bytecode");
     assertEquals(jdkFind("$*", "hello"), m.find("hello"), "must match JDK for 'hello'");
     assertEquals(jdkMatches("$*", ""), m.matches(""), "must match JDK matches() for empty");
   }
 
   @Test
-  void dollarQuestion_routedToFallback() {
-    // $? is routed to JDK fallback — verify it agrees with JDK
+  void dollarQuestion_usesChoiceBytecode() {
+    // $? uses choice bytecode — verify it agrees with JDK
     ReggieMatcher m = Reggie.compile("$?", WITH_FALLBACK);
-    assertTrue(m.isJdkFallback(), "$? must be routed to JDK fallback");
+    assertTrue(m instanceof CompiledRegex, "$? must use choice bytecode");
     assertEquals(jdkFind("$?", "hello"), m.find("hello"), "must match JDK for 'hello'");
     assertEquals(jdkMatches("$?", ""), m.matches(""), "must match JDK matches() for empty");
   }
 
   @Test
-  void caretTwo_routedToFallback() {
-    // ^{2} is routed to JDK fallback — verify it agrees with JDK
+  void caretTwo_usesChoiceBytecode() {
+    // ^{2} uses choice bytecode — verify it agrees with JDK
     ReggieMatcher m = Reggie.compile("^{2}", WITH_FALLBACK);
-    assertTrue(m.isJdkFallback(), "^{2} must be routed to JDK fallback");
+    assertTrue(m instanceof CompiledRegex, "^{2} must use choice bytecode");
     assertEquals(jdkFind("^{2}", "hello"), m.find("hello"), "must match JDK for 'hello'");
     assertEquals(jdkMatches("^{2}", ""), m.matches(""), "must match JDK matches() for empty");
   }
 
   @Test
-  void stringEndTwo_routedToFallback() {
-    // \z{2} is routed to JDK fallback — verify it agrees with JDK
+  void stringEndTwo_usesChoiceBytecode() {
+    // \z{2} uses choice bytecode — verify it agrees with JDK
     ReggieMatcher m = Reggie.compile("\\z{2}", WITH_FALLBACK);
-    assertTrue(m.isJdkFallback(), "\\z{2} must be routed to JDK fallback");
+    assertTrue(m instanceof CompiledRegex, "\\z{2} must use choice bytecode");
     assertEquals(jdkFind("\\z{2}", "hello"), m.find("hello"), "must match JDK for 'hello'");
     assertEquals(jdkMatches("\\z{2}", ""), m.matches(""), "must match JDK matches() for empty");
   }
 
   @Test
-  void anchorInQuantifierWithSurroundingContent_routedToFallback() {
-    // hello${2} is routed to JDK fallback — verify it agrees with JDK
+  void anchorInQuantifierWithSurroundingContent_usesChoiceBytecode() {
+    // hello${2} uses choice bytecode — verify it agrees with JDK
     ReggieMatcher m = Reggie.compile("hello${2}", WITH_FALLBACK);
     assertTrue(
-        m.isJdkFallback(),
-        "hello${2} must be routed to JDK fallback (anchor-in-quantifier guard active)");
+        m instanceof CompiledRegex,
+        "hello${2} must use choice bytecode (anchor-in-quantifier guard active)");
     assertEquals(
         jdkMatches("hello${2}", "hello"), m.matches("hello"), "must match JDK for 'hello'");
     assertEquals(

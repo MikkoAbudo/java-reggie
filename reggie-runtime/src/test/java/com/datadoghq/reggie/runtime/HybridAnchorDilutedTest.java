@@ -59,9 +59,7 @@ class HybridAnchorDilutedTest {
   @ParameterizedTest(name = "[{index}] pat={0} in={1}")
   @MethodSource("hybridDilutedPatterns")
   void routesToNative(String pat, String in) {
-    assertFalse(
-        Reggie.compile(pat) instanceof JavaRegexFallbackMatcher,
-        "expected native matcher for: " + pat);
+    assertFalse(Reggie.compile(pat).isJdkFallback(), "expected native matcher for: " + pat);
   }
 
   private static String repr(String s) {

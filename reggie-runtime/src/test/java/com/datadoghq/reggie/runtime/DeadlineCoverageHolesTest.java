@@ -122,9 +122,9 @@ class DeadlineCoverageHolesTest {
     assertTrue(
         kind.equals("BitStateMatcher")
             || kind.equals("PikeVMMatcher")
-            || kind.equals("JavaRegexFallbackMatcher"),
+            || unwrap(m) instanceof CompiledRegex,
         "expected a bounded NFA-backed or fallback matcher, got " + kind);
-    if (kind.equals("JavaRegexFallbackMatcher")) {
+    if (unwrap(m) instanceof CompiledRegex) {
       StringBuilder input = new StringBuilder();
       for (int i = 0; i < 6000; i++) {
         input.append("wa").append(i);

@@ -18,7 +18,6 @@ package com.datadoghq.reggie.runtime;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.datadoghq.reggie.Reggie;
-import com.datadoghq.reggie.ReggieMatcher;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -52,7 +51,7 @@ class LookbehindUnboundedQuantifierTest {
   @Test
   void positiveLookbehindPlusQuantifierNotFallingBack() {
     ReggieMatcher m = Reggie.compile("(?<=\\d)[a-z]+");
-    assertFalse(m instanceof JavaRegexFallbackMatcher);
+    assertFalse(m.isJdkFallback());
   }
 
   @Test
@@ -73,13 +72,13 @@ class LookbehindUnboundedQuantifierTest {
   @Test
   void positiveLookbehindStarQuantifierNotFallingBack() {
     ReggieMatcher m = Reggie.compile("(?<=\\d)[a-z]*");
-    assertFalse(m instanceof JavaRegexFallbackMatcher);
+    assertFalse(m.isJdkFallback());
   }
 
   @Test
   void positiveLookbehindOpenEndedRangeQuantifierNotFallingBack() {
     ReggieMatcher m = Reggie.compile("(?<=\\d)[a-z]{1,}");
-    assertFalse(m instanceof JavaRegexFallbackMatcher);
+    assertFalse(m.isJdkFallback());
   }
 
   @Test
@@ -94,8 +93,8 @@ class LookbehindUnboundedQuantifierTest {
     ReggieMatcher mPlus = Reggie.compile("(?<=\\d)[a-z]+");
     ReggieMatcher mStar = Reggie.compile("(?<=\\d)[a-z]*");
     ReggieMatcher mRange = Reggie.compile("(?<=\\d)[a-z]{3,}");
-    assertFalse(mPlus instanceof JavaRegexFallbackMatcher);
-    assertFalse(mStar instanceof JavaRegexFallbackMatcher);
-    assertFalse(mRange instanceof JavaRegexFallbackMatcher);
+    assertFalse(mPlus.isJdkFallback());
+    assertFalse(mStar.isJdkFallback());
+    assertFalse(mRange.isJdkFallback());
   }
 }

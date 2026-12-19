@@ -25,6 +25,27 @@ import org.junit.jupiter.api.Test;
  */
 class SWARHelperBoundaryTest {
 
+  @Test
+  void scanAllRangesAndOffsets() {
+    for (int i = 0; i <= 130; i++) {
+      String padding = "x".repeat(i);
+      String text = "!" + padding + "Z" + "x".repeat(130 - i);
+      assertEquals(i + 1, SWARHelper.findNextInRanges(text, 1, text.length(), "09__AZ"));
+      assertEquals(i, SWARHelper.countMatchingSingleByte(text, 1, text.length(), 'x'));
+      assertEquals(i, SWARHelper.countMatchingRange(text, 1, text.length(), 'a', 'z'));
+      for (String prefix : new String[] {"!", "界"}) {
+        var view = StringView.ofWithCopy(prefix + text).slice(1, text.length() + 1);
+        assertEquals(i + 1, SWARHelper.findNextInRanges(view, 1, text.length(), "09__AZ"));
+        assertEquals(-1, SWARHelper.findNextInRanges(view, 1, i + 1, "09__AZ"));
+      }
+      byte[] bytes = text.getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
+      assertEquals(
+          i + 1,
+          SWARUtils.findFirstOf(
+              bytes, 1, bytes.length, (byte) 'a', (byte) 'b', (byte) 'c', (byte) 'Z'));
+    }
+  }
+
   // ── findNextHexPosition ────────────────────────────────────────────────────
 
   @Test

@@ -84,7 +84,7 @@ class CompileCacheHygieneTest {
         "jit-gate-hit-test", monster, ReggieOptions.builder().allowJdkFallback().build());
     String hitRoute = RuntimeCompiler.ROUTING_NOTE.get();
     assertEquals(
-        "LAURIKARI find / JDK matches (over JIT limit)",
+        "LAURIKARI find / bytecode matches (over JIT limit)",
         hitRoute,
         "structural-cache hit must apply the JIT size gate");
     assertEquals(RuntimeCompiler.describeRouting(monster).routing, hitRoute);

@@ -89,8 +89,8 @@ public class PikeVmCaptureRegressionTest {
     ReggieOptions opts = ReggieOptions.builder().allowJdkFallback().build();
     ReggieMatcher m = Reggie.compile("1|(0|^a?){3}", opts);
     assertTrue(
-        m instanceof JavaRegexFallbackMatcher,
-        "B3 anchor-in-quantifier guard applies to PIKEVM_CAPTURE — expected JDK fallback");
+        m instanceof CompiledRegex,
+        "B3 anchor-in-quantifier guard applies to PIKEVM_CAPTURE — expected choice bytecode");
     Pattern jdk = Pattern.compile("1|(0|^a?){3}");
     assertEquals(jdk.matcher("a").matches(), m.matches("a"), "matches() agrees with JDK");
     assertEquals(jdk.matcher("a").find(), m.find("a"), "find() agrees with JDK");

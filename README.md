@@ -204,7 +204,8 @@ categories.
 ¹ The linear bounds exclude the Java 21 API, control verbs and the `BYTECODE` and `PCRE`
 options. Their generated code can backtrack and throws `MatchBudgetExceededException` if
 it exceeds the step limit. In the separate Reggie API, `Reggie.compileAllowingFallback()` and
-`ReggieOption.ALLOW_JDK_FALLBACK` can use `java.util.regex` with the JDK's backtracking cost.
+`ReggieOption.ALLOW_JDK_FALLBACK` are legacy names. They allow the same step-limited bytecode
+compiler when a specialized strategy rejects a pattern. No option runs a JDK matcher on input.
 
 ² Patterns with backreferences, lookaround, atomic groups, possessive quantifiers, conditionals or
 recursion that no linear strategy can run go to `BackrefBacktrackMatcher`, a backtracker memoized
@@ -236,9 +237,11 @@ java -Dreggie.unsafe.enabled=true --add-modules=jdk.incubator.vector -jar your-a
   `sun.misc.Unsafe` on supported little-endian JVMs. It never writes to that array. If Unsafe
   is disabled or unavailable, Reggie tries the `--add-opens` option below, then uses `charAt`
   or a copy. `StringView.isZeroCopyAvailable()` reports whether direct access is available.
-- `--add-modules=jdk.incubator.vector` enables `ByteVector` for Latin-1 scans of at least 64
-  bytes that search for a byte, a range, its complement, or a hex digit. The module is optional
-  and works with either zero-copy option. Short scans and UTF-16 inputs do not use this path.
+- `--add-modules=jdk.incubator.vector` enables vector scans for bytes, sets, ranges, complements
+  and hex digits. The generated greedy loops and first-character filters can also compare
+  Latin-1 ranges against UTF-16 strings using `ShortVector`. These paths use either zero-copy
+  option, process blocks only for scans of at least 64 characters, and finish the tail with
+  scalar comparisons. Mutable inputs stay on the `charAt` path.
 
 In `FindOperationBenchmark.reggieDigitScanMiss`, a precompiled `(\d+)` searched 4,096 `x`
 characters in 208 ns/op with both options, versus 1,454 ns/op with the previous `--add-opens`
@@ -693,7 +696,7 @@ Without `PCRE`, `\100` after one capture means group 1 followed by `00`, not oct
 Reggie selects a strategy based on the pattern and the captures it needs to track. Regular
 patterns can use a DFA or Thompson NFA. Backreferences, lookarounds and recursive calls can
 use specialized strategies or the memoized backtracker described in [Engine Comparison](#engine-comparison).
-The [entry point](#supported-features) determines whether JDK fallback is available.
+Unsupported constructs fail compilation rather than switching to a JDK matcher.
 
 Beyond this top-level routing, some structural shapes get a dedicated fast path instead of a
 general-purpose engine. For example, `BITSTATE_BYTECODE` recognizes patterns of the form

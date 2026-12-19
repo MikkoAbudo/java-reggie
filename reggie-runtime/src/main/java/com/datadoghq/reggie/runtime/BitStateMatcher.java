@@ -244,8 +244,6 @@ final class BitStateMatcher extends ReggieMatcher {
     stackA = new int[initialStackCap];
     stackB = new int[initialStackCap];
     stackC = new int[initialStackCap];
-
-    markNativeRichApi();
   }
 
   /**

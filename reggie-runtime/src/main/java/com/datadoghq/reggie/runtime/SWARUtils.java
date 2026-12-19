@@ -44,6 +44,20 @@ public final class SWARUtils {
     return SWAR_ENABLED;
   }
 
+  static int scanRanges(StringView view, int start, int end, String bounds, boolean skipMatching) {
+    if (VECTOR && end - start >= 64)
+      return Latin1Vector.scanRanges(view, start, end, bounds, skipMatching);
+    if (!view.isLatin1()) return start;
+    while (start <= end - 8) {
+      long chunk = getLong(view.bytes, view.getOffset() + start), mask = 0;
+      for (int i = 0; i < bounds.length(); i += 2)
+        mask |= rangeMask(chunk, bounds.charAt(i), bounds.charAt(i + 1));
+      if (mask != (skipMatching ? SWAR_0x80 : 0)) break;
+      start += 8;
+    }
+    return start;
+  }
+
   /** Load 8 bytes from byte array as a long value. Requires: offset + 8 <= array.length */
   static long getLong(byte[] array, int offset) {
     return (long) WORD.get(array, offset);
@@ -301,6 +315,10 @@ public final class SWARUtils {
     }
 
     int pos = start;
+    if (VECTOR && end - start >= 64) {
+      pos = Latin1Vector.findFirstOf(bytes, start, end, target1, target2, target3, target4);
+      return findFirstOfScalar(bytes, pos, end, target1, target2, target3, target4);
+    }
     long broadcast1 = SWAR_0x01 * (target1 & 0xFF);
     long broadcast2 = SWAR_0x01 * (target2 & 0xFF);
     long broadcast3 = SWAR_0x01 * (target3 & 0xFF);
@@ -426,6 +444,10 @@ public final class SWARUtils {
     }
 
     int pos = start;
+    if (VECTOR && end - start >= 64) {
+      pos = Latin1Vector.findRanges(bytes, start, end, ranges);
+      return findFirstInRangesScalar(bytes, pos, end, ranges);
+    }
     int rangeCount = ranges.length / 2;
 
     // Process 8 bytes at a time (carry-safe range masks, see rangeMask)

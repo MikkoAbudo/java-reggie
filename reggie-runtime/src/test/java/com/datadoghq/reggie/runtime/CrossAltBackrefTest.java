@@ -53,8 +53,8 @@ class CrossAltBackrefTest {
   @Test
   void crossAltBackref_isFallback() {
     assertTrue(
-        Reggie.compile("(a)|\\1", WITH_FALLBACK) instanceof JavaRegexFallbackMatcher,
-        "(a)|\\1 must fall back to JavaRegexFallbackMatcher until per-state group arrays are added");
+        Reggie.compile("(a)|\\1", WITH_FALLBACK) instanceof CompiledRegex,
+        "(a)|\\1 must use choice bytecode");
   }
 
   /**

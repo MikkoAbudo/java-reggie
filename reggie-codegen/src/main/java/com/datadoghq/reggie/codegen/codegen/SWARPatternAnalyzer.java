@@ -52,7 +52,7 @@ public final class SWARPatternAnalyzer {
       char c = charset.getSingleChar();
       // Only optimize for Latin-1 range
       if (c <= 0xFF) {
-        return new SingleByteOptimization(c);
+        return negated ? new NegatedRangeOptimization(c, c) : new SingleByteOptimization(c);
       }
       return null;
     }
@@ -85,80 +85,23 @@ public final class SWARPatternAnalyzer {
       return new HexDigitOptimization();
     }
 
-    // Case 4: Multi-range patterns. MultiRangeOptimization only emits correct bytecode for the
-    // two hand-written shapes [a-zA-Z] and [a-zA-Z0-9]; for any other combination it silently
-    // falls back to a single-range scan over the first range, which causes find() to miss
-    // matches that start with characters from the dropped ranges (e.g. `[-_0-9]` finds only
-    // `-`). Until the general multi-range search is implemented, only opt in for the supported
-    // shapes here.
     List<CharSet.Range> ranges = charset.getRanges();
-    if (!negated && ranges.size() >= 2 && ranges.size() <= 4) {
-      // Calculate total coverage
-      int totalCoverage = 0;
-      for (CharSet.Range range : ranges) {
-        // Only optimize for Latin-1 range
-        if (range.end > 0xFF) {
-          return null;
-        }
-        totalCoverage += (range.end - range.start + 1);
-      }
-
-      // Only optimize if we're scanning for a minority of characters
-      // SWAR helps when most positions don't match
-      if (totalCoverage <= 128) {
-        // Convert ranges to flat array [low1, high1, low2, high2, ...]
-        char[] rangeArray = new char[ranges.size() * 2];
-        for (int i = 0; i < ranges.size(); i++) {
-          rangeArray[i * 2] = ranges.get(i).start;
-          rangeArray[i * 2 + 1] = ranges.get(i).end;
-        }
-        if (isSupportedMultiRangeShape(rangeArray)) {
-          return new MultiRangeOptimization(rangeArray);
-        }
-        // Fall through to literal-set case 5 below; otherwise return null at the end.
-      }
+    if (negated || ranges.size() > 4) return null;
+    char[] bounds = new char[2 * ranges.size()];
+    int coverage = 0;
+    for (int i = 0; i < ranges.size(); i++) {
+      var range = ranges.get(i);
+      if (range.end > 255) return null;
+      bounds[2 * i] = range.start;
+      bounds[2 * i + 1] = range.end;
+      coverage += range.end - range.start + 1;
     }
-
-    // Case 5: Small literal set — disabled.
-    // LiteralSetOptimization.generateFindNextBytecode only searches for literals[0],
-    // causing find() to miss matches starting with any other literal in the set.
-    // TODO: implement a correct multi-literal scan before re-enabling.
-
-    // Default: no optimization, use existing charAt() logic
-    return null;
-  }
-
-  /**
-   * Returns true when the multi-range layout matches one of the two shapes that {@link
-   * com.datadoghq.reggie.codegen.codegen.swar.MultiRangeOptimization} actually emits correct
-   * bytecode for: {@code [a-zA-Z]} and {@code [a-zA-Z0-9]} / {@code [0-9a-zA-Z]}. Any other shape
-   * falls into the generator's first-range-only fallback and silently misses matches.
-   */
-  private static boolean isSupportedMultiRangeShape(char[] ranges) {
-    if (ranges.length == 4) {
-      // [a-zA-Z]
-      return ranges[0] == 'a' && ranges[1] == 'z' && ranges[2] == 'A' && ranges[3] == 'Z';
+    if (coverage == ranges.size()) {
+      char[] literals = new char[coverage];
+      for (int i = 0; i < coverage; i++) literals[i] = bounds[2 * i];
+      return new LiteralSetOptimization(literals);
     }
-    if (ranges.length == 6) {
-      // [0-9a-zA-Z]
-      boolean variant1 =
-          ranges[0] == '0'
-              && ranges[1] == '9'
-              && ranges[2] == 'a'
-              && ranges[3] == 'z'
-              && ranges[4] == 'A'
-              && ranges[5] == 'Z';
-      // [a-zA-Z0-9]
-      boolean variant2 =
-          ranges[0] == 'a'
-              && ranges[1] == 'z'
-              && ranges[2] == 'A'
-              && ranges[3] == 'Z'
-              && ranges[4] == '0'
-              && ranges[5] == '9';
-      return variant1 || variant2;
-    }
-    return false;
+    return coverage <= 128 ? new MultiRangeOptimization(bounds) : null;
   }
 
   /** Check if the charset matches hex digits [0-9a-fA-F]. */

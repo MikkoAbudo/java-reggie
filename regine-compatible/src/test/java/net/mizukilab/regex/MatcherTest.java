@@ -156,4 +156,145 @@ class MatcherTest {
     assertTrue(after.find());
     assertEquals(1, after.start());
   }
+
+  @Test
+  void greedyScans() {
+    compare(
+        "(?<name>[a-z]+):(\\d+)",
+        Pattern.CASE_INSENSITIVE,
+        "Player:123",
+        "P:1",
+        "Player:",
+        "Player:12x",
+        "P".repeat(4096) + ":123");
+    compare("(([a-f0-9_]{2,5}))([!#])(\\d*)", 0, "a_2#42", "abcde!", "a!", "123456!");
+    compare("(a+)a", 0, "aaaa", "a");
+    compare("(\\d+)\\d", 0, "1234", "1");
+    compare("(a+)(a*)", 0, "aaa");
+    compare("(a+)b?a", 0, "aaa", "aba");
+    compare("([a-z]+)(?i:A)", 0, "aaa", "aA");
+    compare("(a+)(?=a)", 0, "aaa");
+    compare("(a+)\\1", 0, "aaaa");
+    compare("([a-z]+?)", 0, "abc");
+    compare("(?iu)([a-z]+):(\\d+)$", 0, "K:1", "Ä:2");
+  }
+
+  private static void compare(String regex, int flags, String... values) {
+    var pattern = Pattern.compile(regex, flags);
+    var oracle = java.util.regex.Pattern.compile(regex, flags);
+    var actual = pattern.matcher("");
+    for (String value : values) {
+      String input = "!" + value + "!";
+      var expected = oracle.matcher(input);
+      for (int mode = 0; mode < 3; mode++) {
+        actual.reset(input).region(1, input.length() - 1);
+        expected.region(1, input.length() - 1);
+        boolean ok =
+            switch (mode) {
+              case 0 -> expected.matches();
+              case 1 -> expected.lookingAt();
+              default -> expected.find();
+            };
+        assertEquals(
+            ok,
+            switch (mode) {
+              case 0 -> actual.matches();
+              case 1 -> actual.lookingAt();
+              default -> actual.find();
+            },
+            regex);
+        assertEquals(expected.hitEnd(), actual.hitEnd(), regex);
+        assertEquals(expected.requireEnd(), actual.requireEnd(), regex);
+        if (ok)
+          for (int i = 0; i <= actual.groupCount(); i++) {
+            assertEquals(expected.start(i), actual.start(i), regex);
+            assertEquals(expected.end(i), actual.end(i), regex);
+          }
+      }
+    }
+  }
+
+  @Test
+  void greedyCaptures() {
+    var input = new StringBuilder("a:1");
+    var pattern = Pattern.compile("([a-z]+):(\\d+)");
+    var m = pattern.matcher(input);
+    assertTrue(m.matches());
+    var snapshot = m.toMatchResult();
+    input.setCharAt(2, 'x');
+    assertFalse(m.matches());
+    assertFalse(m.hitEnd());
+    input.setCharAt(2, '9');
+    assertTrue(m.matches());
+    assertEquals("9", m.group(2));
+    assertEquals("1", snapshot.group(2));
+    assertTrue(m.usePattern(Pattern.compile("((a))(:)(9)")).matches());
+    assertEquals("9", m.group(4));
+    assertTrue(m.usePattern(pattern).reset("abc:42").matches());
+    assertEquals("42", m.group(2));
+  }
+
+  @Test
+  void vectorScans() {
+    for (String prefix : List.of("!", "界"))
+      for (int length : new int[] {63, 64, 65, 127, 128, 129, 255, 256, 257}) {
+        String run = "aZ_7".repeat(65).substring(0, length);
+        String input = prefix + run + ":" + "3".repeat(length) + "!";
+        var m =
+            Pattern.compile("([a-zA-Z_0-9]{64,256}):([1-5]+)")
+                .matcher(input)
+                .region(1, input.length() - 1);
+        assertEquals(length >= 64 && length <= 256, m.matches());
+        if (m.hasMatch()) {
+          assertEquals(run, m.group(1));
+          assertEquals(length, m.end(2) - m.start(2));
+          assertTrue(m.hitEnd());
+          assertFalse(m.requireEnd());
+        }
+        assertEquals(length >= 64, m.find(0));
+        if (m.hasMatch()) assertEquals(Math.max(1, length - 255), m.start());
+      }
+  }
+
+  @Test
+  void emptyGroupCaptures() {
+    for (String regex :
+        List.of(
+            "()*",
+            "(\\z)*",
+            "(\\Z){0,2}",
+            "(\\z)?",
+            "(\\z)+",
+            "(a?)*",
+            "(a*|b){2}\\1",
+            "(?:\\A|.){4}[--a]")) {
+      var j = java.util.regex.Pattern.compile(regex);
+      var compiled = Pattern.compile(regex);
+      for (String input : List.of("", "bb", "a", "c1")) {
+        var expected = j.matcher(input);
+        var actual = compiled.matcher(input);
+        assertEquals(expected.matches(), actual.matches(), regex);
+        if (actual.hasMatch() && actual.groupCount() > 0) {
+          assertEquals(expected.start(1), actual.start(1), regex);
+          assertEquals(expected.end(1), actual.end(1), regex);
+        }
+      }
+    }
+  }
+
+  @Test
+  void atomicCapturesSurviveRetryButNotReset() {
+    for (String regex :
+        List.of("(?>(a))b|c", "(?=(a))b|c", "(a)++b|c", "(?!(a))c", "(?<!(^|a))b|c")) {
+      var m = Pattern.compile(regex).matcher("ac");
+      assertTrue(m.find());
+      assertEquals(1, m.start());
+      assertEquals("a", m.group(1));
+      var expected = java.util.regex.Pattern.compile(regex).matcher("c");
+      assertTrue(expected.matches());
+      assertTrue(m.reset("c").matches());
+      assertEquals(expected.start(1), m.start(1), regex);
+      assertEquals(expected.end(1), m.end(1), regex);
+    }
+  }
 }

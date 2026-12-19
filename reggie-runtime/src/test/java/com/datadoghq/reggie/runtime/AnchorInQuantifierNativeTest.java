@@ -48,9 +48,9 @@ import org.junit.jupiter.params.provider.ValueSource;
  * Retain as a conservative guard pending fuzz confirmation.
  *
  * <p>The {@code _currentlyFallsBackToJdk} tests assert that these patterns still route to JDK
- * fallback (i.e., {@code assertFalse(... instanceof JavaRegexFallbackMatcher)} fails). They will
- * become green only if the corresponding predicate in {@code FallbackPatternDetector} is removed
- * after a correctness proof.
+ * fallback (i.e., {@code assertFalse(....isJdkFallback())} fails). They will become green only if
+ * the corresponding predicate in {@code FallbackPatternDetector} is removed after a correctness
+ * proof.
  */
 public class AnchorInQuantifierNativeTest {
 
@@ -105,7 +105,7 @@ public class AnchorInQuantifierNativeTest {
   @ValueSource(strings = {"(${0,3})", "(^{0,2}ab)"})
   void b2_currentlyFallsBackToJdk(String pat) throws Exception {
     assertFalse(
-        Reggie.compile(pat) instanceof JavaRegexFallbackMatcher,
+        Reggie.compile(pat).isJdkFallback(),
         "B2 ROUTE decision: expected native matcher for: " + pat);
   }
 
@@ -143,7 +143,7 @@ public class AnchorInQuantifierNativeTest {
   @ValueSource(strings = {"(\\b)+", "(?:\\Z)+"})
   void b3_currentlyFallsBackToJdk(String pat) throws Exception {
     assertFalse(
-        Reggie.compile(pat) instanceof JavaRegexFallbackMatcher,
+        Reggie.compile(pat).isJdkFallback(),
         "B3 ROUTE decision: expected native matcher for: " + pat);
   }
 
@@ -183,7 +183,7 @@ public class AnchorInQuantifierNativeTest {
   @ValueSource(strings = {"\\Z[^c]", "$[^\\n]"})
   void b4_currentlyFallsBackToJdk(String pat) throws Exception {
     assertFalse(
-        Reggie.compile(pat) instanceof JavaRegexFallbackMatcher,
+        Reggie.compile(pat).isJdkFallback(),
         "B4 ROUTE decision: expected native matcher for: " + pat);
   }
 

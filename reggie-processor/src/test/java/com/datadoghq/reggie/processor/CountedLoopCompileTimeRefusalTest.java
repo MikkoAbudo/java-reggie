@@ -41,11 +41,11 @@ class CountedLoopCompileTimeRefusalTest {
   }
 
   @Test
-  void fallbackRealizationDelegates() throws Exception {
+  void legacyOptionEmitsBytecode() throws Exception {
     ReggieMatcherBytecodeGenerator gen =
         new ReggieMatcherBytecodeGenerator("test", "CountedLoopRefusal2", MONSTER);
     assertEquals(
-        ReggieMatcherBytecodeGenerator.Realization.DELEGATE_FALLBACK, gen.resolveRealization(true));
+        ReggieMatcherBytecodeGenerator.Realization.JAVA_BYTECODE, gen.resolveRealization(true));
   }
 
   @Test

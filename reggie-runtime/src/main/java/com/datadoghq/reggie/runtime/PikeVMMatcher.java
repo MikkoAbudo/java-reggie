@@ -330,8 +330,6 @@ public final class PikeVMMatcher extends ReggieMatcher {
       boolCur = new boolean[stateCount];
       boolNxt = new boolean[stateCount];
     }
-
-    markNativeRichApi();
   }
 
   /**

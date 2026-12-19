@@ -60,7 +60,7 @@ class CompilePikeVmTest {
       assertEquals(rr.start(), sr.start());
       assertEquals(rr.end(), sr.end());
     }
-    assertFalse(staged instanceof JavaRegexFallbackMatcher);
+    assertFalse(staged.isJdkFallback());
   }
 
   // --- Tests for Fix 2: compilePikeVm() must honour full needsFallback() guard ---
@@ -91,7 +91,7 @@ class CompilePikeVmTest {
     // A native pattern compiles cleanly
     ReggieMatcher m = Reggie.compileAllowingFallback("\\d{3}-\\d{3}-\\d{4}");
     assertNotNull(m);
-    assertFalse(m instanceof JavaRegexFallbackMatcher);
+    assertFalse(m.isJdkFallback());
     // A JDK-fallback pattern also succeeds (delegates to JDK)
     ReggieMatcher fb = Reggie.compileAllowingFallback("([a-z]{3}).*\\1");
     assertNotNull(fb);

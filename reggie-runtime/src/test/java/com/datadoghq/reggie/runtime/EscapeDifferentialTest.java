@@ -98,7 +98,7 @@ class EscapeDifferentialTest {
   void graphemeClusterGoesToFallback() {
     assertThrows(UnsupportedPatternException.class, () -> Reggie.compile("a\\X"));
     ReggieMatcher r = Reggie.compileAllowingFallback("a\\X");
-    assertTrue(r.isJdkFallback());
+    assertTrue(r instanceof CompiledRegex);
     for (String input : new String[] {"ab", "ae\u0301", "a", "aXb"}) {
       assertEquals(Pattern.compile("a\\X").matcher(input).matches(), r.matches(input), input);
     }

@@ -461,7 +461,8 @@ public class RuntimeCompilerTest {
   public void testFallbackMatcherPreservesUnicodeCaseFolding() {
     // JavaRegexFallbackMatcher must fold non-ASCII letters the same way Reggie's native
     // case-insensitive parsing does, not JDK's default ASCII-only (?i) folding.
-    ReggieMatcher fallback = new JavaRegexFallbackMatcher("(?i)é", "unit test");
+    ReggieMatcher fallback =
+        RuntimeCompiler.compileJavaBytecode("(?i)é", java.util.regex.Pattern.UNICODE_CASE);
     assertTrue(fallback.matches("É"));
   }
 

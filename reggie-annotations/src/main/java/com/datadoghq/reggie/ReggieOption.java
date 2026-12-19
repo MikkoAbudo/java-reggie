@@ -29,9 +29,8 @@ public enum ReggieOption {
   CAPTURE_NAMED_ONLY,
 
   /**
-   * Permit {@code java.util.regex} fallback for patterns Reggie cannot compile natively. Absent:
-   * {@link Reggie#compile(String, ReggieOptions)} throws {@link UnsupportedPatternException} for
-   * such patterns instead of returning a JDK-backed matcher.
+   * Legacy name: allow the choice bytecode compiler when a specialized strategy refuses the
+   * pattern. No option permits executing a JDK matcher.
    */
   ALLOW_JDK_FALLBACK,
   /** Emit JVM branches for the expression, including lookarounds and backtracking. */

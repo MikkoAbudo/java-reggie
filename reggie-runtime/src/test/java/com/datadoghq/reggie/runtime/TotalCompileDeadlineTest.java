@@ -98,7 +98,7 @@ class TotalCompileDeadlineTest {
     ReggieMatcher m = Reggie.compile(BOMB, opts);
     String kind = m.getClass().getSimpleName();
     assertTrue(
-        kind.equals("PikeVMMatcher") || kind.equals("JavaRegexFallbackMatcher"),
+        kind.equals("PikeVMMatcher") || m instanceof CompiledRegex,
         "unexpected matcher kind " + kind);
     assertEquals(false, m.matches("abab".repeat(30) + "c"));
     assertEquals(true, m.matches("abab".repeat(30)));

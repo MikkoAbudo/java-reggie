@@ -178,10 +178,8 @@ public final class Reggie {
   }
 
   /**
-   * Compile a pattern permitting {@code java.util.regex} fallback for constructs Reggie cannot
-   * compile natively. Equivalent to {@code compile(pattern,
-   * ReggieOptions.builder().allowJdkFallback().build())}. Used by generated stubs for
-   * {@code @RegexPattern(options = ALLOW_JDK_FALLBACK)} patterns.
+   * Legacy spelling for allowing the native choice bytecode compiler when a specialized strategy
+   * rejects the pattern. Unsupported expressions still throw; no JDK matcher is used.
    */
   public static ReggieMatcher compileAllowingFallback(String pattern) {
     return RuntimeCompiler.compile(pattern, ReggieOptions.builder().allowJdkFallback().build());

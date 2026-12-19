@@ -60,8 +60,7 @@ public class DfaMatcherConcurrencyTest {
     ReggieMatcher first = Reggie.compile(DFA_PATTERN);
     ReggieMatcher second = Reggie.compile(DFA_PATTERN);
     assertFalse(
-        first instanceof JavaRegexFallbackMatcher,
-        DFA_PATTERN + " must use native DFA engine, not JDK fallback");
+        first.isJdkFallback(), DFA_PATTERN + " must use native DFA engine, not JDK fallback");
     assertSame(
         first,
         second,
@@ -79,8 +78,7 @@ public class DfaMatcherConcurrencyTest {
     int iterationsPerThread = 2000;
 
     ReggieMatcher shared = Reggie.compile(DFA_PATTERN);
-    assertFalse(
-        shared instanceof JavaRegexFallbackMatcher, DFA_PATTERN + " must use native DFA engine");
+    assertFalse(shared.isJdkFallback(), DFA_PATTERN + " must use native DFA engine");
 
     boolean jdkMatchExpected = JDK.matcher(MATCHING_INPUT).find();
     boolean jdkNoMatchExpected = JDK.matcher(NON_MATCHING_INPUT).find();

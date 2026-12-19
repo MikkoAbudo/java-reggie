@@ -25,15 +25,19 @@ public class RegexInput {
   private static final long MAX_STEPS = Long.getLong("reggie.countedloop.maxSteps", 2_000_000L);
   private static final long PER_CHAR = Long.getLong("reggie.countedloop.stepsPerChar", 16384L);
   private long remaining, attempt;
-  final CharSequence input;
-  final int from, to, previous;
-  final boolean transparent, anchoring;
+  CharSequence input;
+  int from, to, previous;
+  boolean transparent, anchoring;
   int pos, low, high;
   boolean hitEnd, requireEnd;
   private BreakIterator graphemes;
 
-  RegexInput(
+  RegexInput() {}
+
+  final void resetInput(
       CharSequence input, int from, int to, int previous, boolean transparent, boolean anchoring) {
+    hitEnd = requireEnd = false;
+    graphemes = null;
     this.input = input;
     this.from = from;
     this.to = to;
@@ -51,6 +55,35 @@ public class RegexInput {
 
   public final boolean requireEnd() {
     return requireEnd;
+  }
+
+  /** Check the same step limit and region end as a greedy repeat before testing the unit. */
+  public final int scanChar() {
+    tick();
+    if (pos < high) return input.charAt(pos);
+    hitEnd = true;
+    return -1;
+  }
+
+  /** Consume the matching prefix in blocks. The emitted scalar loop tests the tail and hitEnd. */
+  public final int scanBlocks(String bounds, int max) {
+    int length = max < 0 ? high - pos : Math.min(max, high - pos);
+    if (length < 64
+        || !(input instanceof String text)
+        || !SWARUtils.isEnabled()
+        || !StringView.isZeroCopyAvailable()) return 0;
+    var view = StringView.of(text);
+    int limit = pos + (int) Math.min(length, Math.min(attempt, remaining));
+    int end = SWARUtils.scanRanges(view, pos, limit, bounds, true);
+    int count = end - pos;
+    pos = end;
+    attempt -= count;
+    remaining -= count;
+    return count;
+  }
+
+  public final void advanceChar() {
+    pos++;
   }
 
   private int read() {

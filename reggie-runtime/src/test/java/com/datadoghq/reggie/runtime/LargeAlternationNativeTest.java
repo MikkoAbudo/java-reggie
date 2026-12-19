@@ -69,7 +69,7 @@ class LargeAlternationNativeTest {
     String pat = dfaSwitchNgSplitPattern();
     ReggieMatcher reggie = Reggie.compile(pat);
     assertFalse(
-        reggie instanceof JavaRegexFallbackMatcher,
+        reggie.isJdkFallback(),
         "DFA_SWITCH pattern with split must compile natively, not fall back to JDK");
     Pattern jdk = Pattern.compile(pat);
     for (String in : new String[] {"ax0000", "zx0100", "mx0050", "x0000", "nope", "", "ax0001"}) {
@@ -83,7 +83,7 @@ class LargeAlternationNativeTest {
     String pat = dfaSwitchGtSplitPattern();
     ReggieMatcher reggie = Reggie.compile(pat);
     assertFalse(
-        reggie instanceof JavaRegexFallbackMatcher,
+        reggie.isJdkFallback(),
         "DFA_SWITCH_WITH_GROUPS pattern with 225 states must compile natively (split applies)");
     Pattern jdk = Pattern.compile(pat);
     for (String in : new String[] {"x000", "x199", "x100", "nope", ""}) {

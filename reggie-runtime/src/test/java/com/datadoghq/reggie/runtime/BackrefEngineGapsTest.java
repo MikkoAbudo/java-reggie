@@ -88,7 +88,7 @@ class BackrefEngineGapsTest {
   void a6_captureAmbiguous_nfaBypassPath() {
     ReggieMatcher m = Reggie.compile("(a)\\1|b");
     assertFalse(
-        m instanceof JavaRegexFallbackMatcher,
+        m.isJdkFallback(),
         "A6: (a)\\1|b must stay native — remove captureAmbiguous fallback in RuntimeCompiler");
 
     // JDK agreement on "aab": "(a)\1" matches at position 0, group 1 = "a"
@@ -126,7 +126,7 @@ class BackrefEngineGapsTest {
   void b6_crossAlternativeBackref() {
     ReggieMatcher m = Reggie.compile("(a)|(b)\\1");
     assertFalse(
-        m instanceof JavaRegexFallbackMatcher,
+        m.isJdkFallback(),
         "B6: (a)|(b)\\1 must stay native — remove hasCrossAlternativeBackref fallback");
 
     // JDK agreement: "a" matches via branch-0, group 1 = "a"
@@ -151,7 +151,7 @@ class BackrefEngineGapsTest {
   void b7_nullableBackrefGroupInOptimizedNfa() {
     ReggieMatcher m = Reggie.compile("(a?)\\1");
     assertFalse(
-        m instanceof JavaRegexFallbackMatcher,
+        m.isJdkFallback(),
         "B7: (a?)\\1 must stay native — remove hasNullableBackrefGroup fallback for "
             + "OPTIMIZED_NFA_WITH_BACKREFS");
 
@@ -189,7 +189,7 @@ class BackrefEngineGapsTest {
     // the nullable group body 'a?' fails isSimpleGroupContent. No fallback needed.
     ReggieMatcher m = Reggie.compile("(a?)\\1{2}");
     assertFalse(
-        m instanceof JavaRegexFallbackMatcher,
+        m.isJdkFallback(),
         "B8: (a?)\\1{2} must be native — nullable group routes to RECURSIVE_DESCENT, "
             + "not FIXED_REPETITION_BACKREF, so the B8 guard never fires");
 
@@ -213,7 +213,7 @@ class BackrefEngineGapsTest {
   void b9_nullableBackrefInsideCapturingGroup() {
     ReggieMatcher m = Reggie.compile("((a?)\\2)");
     assertFalse(
-        m instanceof JavaRegexFallbackMatcher,
+        m.isJdkFallback(),
         "B9: ((a?)\\2) must stay native — remove hasNullableBackrefInsideCapturingGroup fallback");
 
     // JDK agreement on "aa": group 2 = "a", backref \2 = "a", outer group 1 = "aa"
@@ -239,7 +239,7 @@ class BackrefEngineGapsTest {
   void b12_nonAnchorPrefixBeforeBackrefGroup() {
     ReggieMatcher m = Reggie.compile("(?:x)(a)\\1");
     assertFalse(
-        m instanceof JavaRegexFallbackMatcher,
+        m.isJdkFallback(),
         "B12: (?:x)(a)\\1 must stay native — remove hasNonAnchorPrefixBeforeBackrefGroup "
             + "fallback");
 
@@ -289,7 +289,7 @@ class BackrefEngineGapsTest {
   void b13_outerQuantifierOnBackrefGroup() {
     ReggieMatcher m = Reggie.compile("(a)+\\1");
     assertFalse(
-        m instanceof JavaRegexFallbackMatcher,
+        m.isJdkFallback(),
         "B13: (a)+\\1 must stay native — remove hasOuterQuantifierOnBackrefGroup fallback");
 
     // JDK agreement: "aa" matches — group 1 last capture = "a", backref = "a"
@@ -313,7 +313,7 @@ class BackrefEngineGapsTest {
   void b14_outerQuantifierOnUnsupportedBackrefGroup() {
     ReggieMatcher m = Reggie.compile("(a?)+\\1");
     assertFalse(
-        m instanceof JavaRegexFallbackMatcher,
+        m.isJdkFallback(),
         "B14: (a?)+\\1 must stay native — remove hasOuterQuantifierOnUnsupportedBackrefGroup "
             + "fallback");
 

@@ -61,7 +61,7 @@ public class PikeVMNamedGroupNativeTest {
   void captureAmbiguousNamed_usesNativePath(String pat) throws Exception {
     ReggieMatcher m = Reggie.compile(pat);
     assertFalse(
-        m instanceof JavaRegexFallbackMatcher,
+        m.isJdkFallback(),
         "Expected native matcher for: " + pat + " but got: " + m.getClass().getSimpleName());
   }
 
@@ -87,7 +87,7 @@ public class PikeVMNamedGroupNativeTest {
     Pattern jdk = Pattern.compile(pat);
     ReggieMatcher reggie = Reggie.compile(pat);
 
-    assertFalse(reggie instanceof JavaRegexFallbackMatcher, "Expected native matcher for: " + pat);
+    assertFalse(reggie.isJdkFallback(), "Expected native matcher for: " + pat);
 
     // match()
     Matcher jm = jdk.matcher(in);
@@ -135,7 +135,7 @@ public class PikeVMNamedGroupNativeTest {
   void captureAmbiguousWithAnchor_usesNativePath(String pat, String in) throws Exception {
     ReggieMatcher reggie = Reggie.compile(pat);
     assertFalse(
-        reggie instanceof JavaRegexFallbackMatcher,
+        reggie.isJdkFallback(),
         "Expected native matcher for: " + pat + " but got: " + reggie.getClass().getSimpleName());
   }
 
@@ -159,7 +159,7 @@ public class PikeVMNamedGroupNativeTest {
     ReggieMatcher reggie = Reggie.compile(pat);
     String ctx = "pat=" + pat + " in=" + in;
 
-    assertFalse(reggie instanceof JavaRegexFallbackMatcher, "Expected native matcher for: " + pat);
+    assertFalse(reggie.isJdkFallback(), "Expected native matcher for: " + pat);
 
     assertEquals(jdk.matcher(in).matches(), reggie.matches(in), "matches() " + ctx);
     assertEquals(jdk.matcher(in).find(), reggie.find(in), "find() " + ctx);
@@ -205,7 +205,7 @@ public class PikeVMNamedGroupNativeTest {
   void captureAmbiguousA7_usesNativePath(String pat) throws Exception {
     ReggieMatcher m = Reggie.compile(pat);
     assertFalse(
-        m instanceof JavaRegexFallbackMatcher,
+        m.isJdkFallback(),
         "Expected native matcher for: " + pat + " but got: " + m.getClass().getSimpleName());
   }
 }

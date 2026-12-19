@@ -48,8 +48,7 @@ class MultiBackrefCorrectnessTest {
   @Test
   void tripleBackrefIsNotFallback() {
     ReggieMatcher m = Reggie.compile("(\\w+)\\s+\\1\\s+\\1");
-    assertFalse(
-        m instanceof JavaRegexFallbackMatcher, "native engine must handle multiple backrefs");
+    assertFalse(m.isJdkFallback(), "native engine must handle multiple backrefs");
   }
 
   // T-03: single backref to group 1 in a two-group pattern with literal separator

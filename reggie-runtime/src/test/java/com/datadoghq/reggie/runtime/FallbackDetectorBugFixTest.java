@@ -484,9 +484,7 @@ public class FallbackDetectorBugFixTest {
   @ParameterizedTest
   @ValueSource(strings = {"^a|b", "a|b$", "\\Aa|b"})
   void nonCapturingAltWithAnchor_usesNativePath(String pat) throws Exception {
-    assertFalse(
-        Reggie.compile(pat) instanceof JavaRegexFallbackMatcher,
-        "Expected native matcher for: " + pat);
+    assertFalse(Reggie.compile(pat).isJdkFallback(), "Expected native matcher for: " + pat);
   }
 
   /** B2 guard must remain active for PIKEVM_CAPTURE patterns; PikeVM mis-positions these. */
@@ -495,7 +493,8 @@ public class FallbackDetectorBugFixTest {
   void b2AnchorInQuantifierCapturing_usesJdkFallback(String pat) throws Exception {
     ReggieMatcher m = Reggie.compile(pat, WITH_FALLBACK);
     assertTrue(
-        m.isJdkFallback(), "B2 anchor-in-quantifier-capturing should fall back to JDK: " + pat);
+        m instanceof CompiledRegex,
+        "B2 anchor-in-quantifier-capturing should use choice bytecode: " + pat);
   }
 
   static Stream<Arguments> anchorDilutedResidual() {
@@ -527,8 +526,6 @@ public class FallbackDetectorBugFixTest {
   @ParameterizedTest
   @ValueSource(strings = {"^_|[_].", "-|\\A.{1,}", "^c|[^1][b]", "^-|.c"})
   void anchorDilutedStartAnchor_usesNativePath(String pat) throws Exception {
-    assertFalse(
-        Reggie.compile(pat) instanceof JavaRegexFallbackMatcher,
-        "Expected native matcher for: " + pat);
+    assertFalse(Reggie.compile(pat).isJdkFallback(), "Expected native matcher for: " + pat);
   }
 }

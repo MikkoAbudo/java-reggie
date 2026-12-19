@@ -119,7 +119,7 @@ public class BackrefDigitAmbiguityTest {
     assertTrue(jdk.matches(), "JDK should match");
     ReggieMatcher reg = Reggie.compile(pat, WITH_FALLBACK);
     assertFalse(
-        reg instanceof JavaRegexFallbackMatcher,
+        reg.isJdkFallback(),
         "(\\w+)#\\1(a?)(\\2) is not PINNED_BACKREFERENCE-eligible (trailing groups after the "
             + "backref), so it should match natively rather than falling back to JDK");
     MatchResult r = reg.match(input);

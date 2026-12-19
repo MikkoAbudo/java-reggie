@@ -21,6 +21,8 @@ package com.datadoghq.reggie.runtime;
  */
 public final class SWARHelper {
 
+  private static final char[] ALPHA = "azAZ".toCharArray(), ALPHANUM = "09azAZ".toCharArray();
+
   private SWARHelper() {
     // Utility class
   }
@@ -244,7 +246,7 @@ public final class SWARHelper {
       return -1;
     }
 
-    if (!SWARUtils.isEnabled() || !StringView.isZeroCopyAvailable()) {
+    if (high > 255 || !SWARUtils.isEnabled() || !StringView.isZeroCopyAvailable()) {
       return findNextNotInRangeScalar(input, fromIndex, len, (char) low, (char) high);
     }
 
@@ -343,7 +345,7 @@ public final class SWARHelper {
       return -1;
     }
 
-    char[] ranges = {'a', 'z', 'A', 'Z'};
+    char[] ranges = ALPHA;
     int result =
         SWARUtils.findFirstInRanges(
             view.bytes, view.getOffset() + fromIndex, view.getOffset() + len, ranges);
@@ -406,7 +408,7 @@ public final class SWARHelper {
       return -1;
     }
 
-    char[] ranges = {'0', '9', 'a', 'z', 'A', 'Z'};
+    char[] ranges = ALPHANUM;
     int result =
         SWARUtils.findFirstInRanges(
             view.bytes, view.getOffset() + fromIndex, view.getOffset() + len, ranges);
@@ -425,56 +427,36 @@ public final class SWARHelper {
     return -1;
   }
 
-  /**
-   * Count consecutive matches of a single character starting from a position. Uses scalar
-   * implementation for now (SWAR TODO for future optimization).
-   *
-   * @param input input string
-   * @param start starting position
-   * @param len string length
-   * @param target character to match
-   * @return number of consecutive matches from start position
-   */
-  public static int countMatchingSingleByte(String input, int start, int len, char target) {
-    int count = 0;
-    int pos = start;
-
-    while (pos < len) {
-      char c = input.charAt(pos);
-      if (c != target) {
-        break;
-      }
-      count++;
-      pos++;
-    }
-
-    return count;
+  /** Bounds are inclusive Latin-1 pairs emitted by MultiRangeOptimization. */
+  public static int findNextInRanges(String input, int start, int end, String bounds) {
+    if (end - start >= 64 && SWARUtils.isEnabled() && StringView.isZeroCopyAvailable())
+      return findNextInRanges(StringView.of(input), start, end, bounds);
+    for (int i = start; i < end; i++) if (inRanges(input.charAt(i), bounds)) return i;
+    return -1;
   }
 
-  /**
-   * Count consecutive matches in a character range [min, max] starting from a position. Uses scalar
-   * implementation for now (SWAR TODO for future optimization).
-   *
-   * @param input input string
-   * @param start starting position
-   * @param len string length
-   * @param min lower bound (inclusive)
-   * @param max upper bound (inclusive)
-   * @return number of consecutive matches from start position
-   */
+  public static int findNextInRanges(StringView view, int start, int end, String bounds) {
+    if (view == null) return -1;
+    if (!view.isCharAtMode() && SWARUtils.isEnabled())
+      start = SWARUtils.scanRanges(view, start, end, bounds, false);
+    for (int i = start; i < end; i++) if (inRanges(view.charAt(i), bounds)) return i;
+    return -1;
+  }
+
+  private static boolean inRanges(char ch, String bounds) {
+    for (int i = 0; i < bounds.length(); i += 2)
+      if (ch >= bounds.charAt(i) && ch <= bounds.charAt(i + 1)) return true;
+    return false;
+  }
+
+  public static int countMatchingSingleByte(String input, int start, int len, char target) {
+    return countMatchingRange(input, start, len, target, target);
+  }
+
+  /** Count consecutive characters in the inclusive range, stopping before len. */
   public static int countMatchingRange(String input, int start, int len, char min, char max) {
-    int count = 0;
-    int pos = start;
-
-    while (pos < len) {
-      char c = input.charAt(pos);
-      if (c < min || c > max) {
-        break;
-      }
-      count++;
-      pos++;
-    }
-
-    return count;
+    if (start >= len || min > max) return 0;
+    int stop = findNextNotInRange(input, start, len, min, max);
+    return (stop < 0 ? len : stop) - start;
   }
 }

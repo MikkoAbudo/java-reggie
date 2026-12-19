@@ -50,7 +50,7 @@ class FallbackVerificationTest {
   @Test
   void lookbehindUnboundedQuantifier() {
     ReggieMatcher m = Reggie.compile("(?<=\\d)[a-z]+");
-    assertFalse(m instanceof JavaRegexFallbackMatcher);
+    assertFalse(m.isJdkFallback());
     assertTrue(m.find("3abc"));
     assertFalse(m.find("abc"));
   }
@@ -59,7 +59,7 @@ class FallbackVerificationTest {
   @Test
   void alternationInsideLookbehind() {
     ReggieMatcher m = Reggie.compile("(?<=a|b)c");
-    assertFalse(m instanceof JavaRegexFallbackMatcher);
+    assertFalse(m.isJdkFallback());
     assertTrue(m.find("ac"));
     assertTrue(m.find("bc"));
     assertFalse(m.find("xc"));
@@ -69,7 +69,7 @@ class FallbackVerificationTest {
   @Test
   void lookbehindLookaheadSandwich() {
     ReggieMatcher m = Reggie.compile("(?<=\\[)[^\\]]+(?=\\])");
-    assertFalse(m instanceof JavaRegexFallbackMatcher);
+    assertFalse(m.isJdkFallback());
     assertTrue(m.find("[value]"));
     assertFalse(m.find("value"));
   }
@@ -79,7 +79,7 @@ class FallbackVerificationTest {
   void namedGroupInLookbehind_nativeEngineSupportsGroupAccess() {
     // Bug 4 fixed: alternation inside lookbehind is now handled natively
     ReggieMatcher m = Reggie.compile("(?<=a|b)(?<x>c)");
-    assertFalse(m instanceof JavaRegexFallbackMatcher);
+    assertFalse(m.isJdkFallback());
     MatchResult r = m.findMatch("ac");
     assertNotNull(r);
     assertTrue(r.hasNamedGroups());

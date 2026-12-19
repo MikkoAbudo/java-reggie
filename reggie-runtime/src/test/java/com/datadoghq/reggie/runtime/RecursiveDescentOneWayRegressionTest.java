@@ -450,22 +450,25 @@ class RecursiveDescentOneWayRegressionTest {
 
   /**
    * Not one-way and refused by the backtracker (an atomic group inside a lookaround, more than 64
-   * unbounded loops): the recursive-descent generator would not retry the choice points, so the
-   * pattern is refused, or runs on the JDK when the JDK parses it and fallback is allowed.
+   * unbounded loops): the recursive-descent generator would not retry the choice points, so strict
+   * compilation refuses the pattern. The legacy option allows choice bytecode.
    */
   @Test
   void choicePointPatternTheBacktrackerRefusesIsNotGenerated() {
     String noJdk = "(?|(a)|b)(?=(?>x))(x|xy)c";
     assertThrows(UnsupportedPatternException.class, () -> Reggie.compile(noJdk));
-    assertThrows(UnsupportedPatternException.class, () -> Reggie.compileAllowingFallback(noJdk));
+    var choices = Reggie.compileAllowingFallback(noJdk);
+    assertTrue(choices instanceof CompiledRegex);
+    assertTrue(choices.matches("axyc"));
+    assertFalse(choices.matches("ayc"));
 
     String jdk = "(a|ab)\\1+c" + "(?:d*e)".repeat(65);
     assertThrows(UnsupportedPatternException.class, () -> Reggie.compile(jdk));
     RuntimeCompiler.RoutingInfo info = RuntimeCompiler.describeRouting(jdk);
     assertTrue(
-        info.routing.startsWith("JAVA_FALLBACK: recursive-descent pattern with choice points"),
+        info.routing.startsWith("CHOICE_BYTECODE: recursive-descent pattern with choice points"),
         info.routing);
-    assertTrue(info.matcher.isJdkFallback());
+    assertTrue(info.matcher instanceof CompiledRegex);
     assertTrue(info.matcher.matches("ababc" + "e".repeat(65)));
   }
 

@@ -43,8 +43,7 @@ public class ImplClassBytecodeGenerator {
       HYBRID,
       PIKEVM,
       /** Stateless runtime backtracker, cached and shared like the other kinds. */
-      BACKTRACK,
-      FALLBACK
+      BACKTRACK
     }
 
     public final String methodName;
@@ -52,7 +51,7 @@ public class ImplClassBytecodeGenerator {
     public final String matcherClassName; // NATIVE, POOLED; HYBRID: the DFA half
     public final String nfaClassName; // HYBRID only
     public final boolean lazyFind; // HYBRID only
-    public final String pattern; // HYBRID, PIKEVM, BACKTRACK and FALLBACK
+    public final String pattern; // HYBRID, PIKEVM, BACKTRACK
     public final String encodedNames; // PIKEVM and BACKTRACK
 
     private MethodInfo(
@@ -96,10 +95,6 @@ public class ImplClassBytecodeGenerator {
 
     public static MethodInfo backtrack(String methodName, String pattern, String encodedNames) {
       return new MethodInfo(methodName, Kind.BACKTRACK, null, null, false, pattern, encodedNames);
-    }
-
-    public static MethodInfo fallback(String methodName, String pattern) {
-      return new MethodInfo(methodName, Kind.FALLBACK, null, null, false, pattern, null);
     }
   }
 
@@ -166,11 +161,10 @@ public class ImplClassBytecodeGenerator {
 
   /**
    * Generate method with lazy initialization and double-check locking for NATIVE, POOLED, HYBRID,
-   * BACKTRACK and FALLBACK kinds, or a direct compilePikeVm() call for PIKEVM (PikeVMMatcher has
-   * mutable per-call buffers and must not be cached/shared across invocations). The cached matcher
-   * is shared by all callers, so every matcher that writes instance state while matching is reached
-   * through a PooledMatcher: the POOLED matcher, the NFA half of HYBRID and the runtime-compiled
-   * FALLBACK matcher.
+   * BACKTRACK kinds, or a direct compilePikeVm() call for PIKEVM (PikeVMMatcher has mutable
+   * per-call buffers and must not be cached/shared across invocations). The cached matcher is
+   * shared by all callers, so every matcher that writes instance state while matching is reached
+   * through a PooledMatcher: the POOLED matcher and the NFA half of HYBRID.
    */
   private void generateLazyInitMethod(ClassWriter cw, MethodInfo method) {
     MethodVisitor mv =
@@ -275,36 +269,6 @@ public class ImplClassBytecodeGenerator {
             "(Ljava/lang/String;Ljava/lang/String;)L" + REGGIE_MATCHER + ";",
             false);
         break;
-      case FALLBACK:
-        {
-          // new PooledMatcher(insertArguments(Reggie::compileAllowingFallback, 0, pattern)):
-          // runtime compile() returns a fresh instance for matchers with mutable match state.
-          mv.visitTypeInsn(NEW, POOLED_MATCHER);
-          mv.visitInsn(DUP);
-          mv.visitLdcInsn(
-              new Handle(
-                  H_INVOKESTATIC,
-                  "com/datadoghq/reggie/Reggie",
-                  "compileAllowingFallback",
-                  "(Ljava/lang/String;)L" + REGGIE_MATCHER + ";",
-                  false));
-          mv.visitInsn(ICONST_0);
-          mv.visitInsn(ICONST_1);
-          mv.visitTypeInsn(ANEWARRAY, "java/lang/Object");
-          mv.visitInsn(DUP);
-          mv.visitInsn(ICONST_0);
-          mv.visitLdcInsn(method.pattern);
-          mv.visitInsn(AASTORE);
-          mv.visitMethodInsn(
-              INVOKESTATIC,
-              "java/lang/invoke/MethodHandles",
-              "insertArguments",
-              "(Ljava/lang/invoke/MethodHandle;I[Ljava/lang/Object;)Ljava/lang/invoke/MethodHandle;",
-              false);
-          mv.visitMethodInsn(
-              INVOKESPECIAL, POOLED_MATCHER, "<init>", "(Ljava/lang/invoke/MethodHandle;)V", false);
-          break;
-        }
       default:
         throw new IllegalStateException("Unexpected kind: " + method.kind);
     }

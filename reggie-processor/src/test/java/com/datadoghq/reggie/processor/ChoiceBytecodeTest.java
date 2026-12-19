@@ -35,6 +35,9 @@ public class ChoiceBytecodeTest {
 
     @RegexPattern("(?+1)(a)")
     public abstract ReggieMatcher forward();
+
+    @RegexPattern(value = "([a-z]+):(\\d+)", options = ReggieOption.BYTECODE)
+    public abstract ReggieMatcher pair();
   }
 
   @Test
@@ -53,5 +56,12 @@ public class ChoiceBytecodeTest {
     assertEquals(2, Reggie.compile("ab(*SKIP)(*F)|b").findMatch("abb").start());
     assertEquals(1, Reggie.compile("a(*MARK:x)b(*SKIP:x)(*F)|b").findMatch("ab").start());
     assertTrue(Reggie.compile("ab(*SKIP:missing)(*F)|ab").matches("ab"));
+  }
+
+  @Test
+  void greedyCaptures() {
+    var pair = assertInstanceOf(CompiledRegex.class, Reggie.patterns(Patterns.class).pair());
+    assertEquals("123", pair.match("abc:123").group(2));
+    assertFalse(pair.matches("abc:123x"));
   }
 }

@@ -91,7 +91,7 @@ class EndAnchorBeforeConsumerTest {
   void dollarNewline_usesNativeEngine() {
     ReggieMatcher m = Reggie.compile("$\\n");
     assertFalse(
-        m instanceof JavaRegexFallbackMatcher,
+        m.isJdkFallback(),
         "$\\n should NOT use JDK fallback but got: " + m.getClass().getSimpleName());
   }
 
@@ -100,7 +100,7 @@ class EndAnchorBeforeConsumerTest {
   void stringEndNewline_usesNativeEngine() {
     ReggieMatcher m = Reggie.compile("\\Z\\n");
     assertFalse(
-        m instanceof JavaRegexFallbackMatcher,
+        m.isJdkFallback(),
         "\\Z\\n should NOT use JDK fallback but got: " + m.getClass().getSimpleName());
   }
 

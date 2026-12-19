@@ -75,7 +75,7 @@ public class PikeVMNullableAlternationTest {
   void nullableAlternation_usesNativeAndAgreesWithJdk(String pat, String in) throws Exception {
     ReggieMatcher reggie = Reggie.compile(pat);
     assertFalse(
-        reggie instanceof JavaRegexFallbackMatcher,
+        reggie.isJdkFallback(),
         "Expected native matcher for: " + pat + " but got: " + reggie.getClass().getSimpleName());
 
     Pattern jdk = Pattern.compile(pat);

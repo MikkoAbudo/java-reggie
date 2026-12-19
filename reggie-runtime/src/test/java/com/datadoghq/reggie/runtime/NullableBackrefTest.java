@@ -47,14 +47,14 @@ class NullableBackrefTest {
   @Test
   void nullableBackref_optionalAlt_notFallback() {
     assertFalse(
-        Reggie.compile("^(a|)\\1+b") instanceof JavaRegexFallbackMatcher,
+        Reggie.compile("^(a|)\\1+b").isJdkFallback(),
         "^(a|)\\1+b must not fall back to JDK after the fix");
   }
 
   @Test
   void nullableBackref_optionalQuantifier_notFallback() {
     assertFalse(
-        Reggie.compile("^(a?)\\1+b") instanceof JavaRegexFallbackMatcher,
+        Reggie.compile("^(a?)\\1+b").isJdkFallback(),
         "^(a?)\\1+b must not fall back to JDK after the fix");
   }
 

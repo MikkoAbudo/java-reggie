@@ -96,7 +96,7 @@ class LookbehindLookaheadSandwichTest {
   void sandwichUsesNativeEngine() {
     ReggieMatcher m = Reggie.compile("(?<=\\[)[^\\]]+(?=\\])");
     assertFalse(
-        m instanceof JavaRegexFallbackMatcher,
+        m.isJdkFallback(),
         "(?<=\\[)[^\\]]+(?=\\]) must use native Reggie engine, not java.util.regex fallback");
   }
 
@@ -104,7 +104,7 @@ class LookbehindLookaheadSandwichTest {
   void simpleSandwichUsesNativeEngine() {
     ReggieMatcher m = Reggie.compile("(?<=x)a(?=b)");
     assertFalse(
-        m instanceof JavaRegexFallbackMatcher,
+        m.isJdkFallback(),
         "(?<=x)a(?=b) must use native Reggie engine, not java.util.regex fallback");
   }
 }

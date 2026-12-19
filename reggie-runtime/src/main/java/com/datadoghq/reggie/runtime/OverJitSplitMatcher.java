@@ -21,17 +21,16 @@ import java.util.function.Function;
 
 /**
  * Matcher for a pattern whose generated method exceeds the JIT size limit, built by {@code
- * RuntimeCompiler} when JDK fallback is allowed. Search calls (the find family and the API derived
- * from it: replace, split, findAll, cursor) delegate to {@code findHalf}; whole-input calls (the
- * matches/match family, bounded or not) delegate to {@code wholeHalf}. Every call is a single
+ * RuntimeCompiler} when choice bytecode is allowed. Search calls (the find family and the API
+ * derived from it: replace, split, findAll, cursor) delegate to {@code findHalf}; whole-input calls
+ * (the matches/match family, bounded or not) delegate to {@code wholeHalf}. Every call is a single
  * delegation.
  *
  * <p>When {@code findHalf} is a {@link LaurikariDfaMatcher}, search calls delegate to {@code
  * wholeHalf} instead once {@link LaurikariDfaMatcher#saturated()} is true: from then on the
- * Laurikari half would delegate every call that needs a new DFA state to its PikeVM fallback, which
- * is slower than the JDK half. The call during which the cache fills still completes on the
- * Laurikari half, which redoes that call in full on its PikeVM fallback, so its result does not
- * depend on when the cache fills.
+ * Laurikari half would delegate every call that needs a new DFA state to PikeVM. The call during
+ * which the cache fills still completes on the Laurikari half, which redoes that call in full on
+ * its PikeVM fallback, so its result does not depend on when the cache fills.
  */
 final class OverJitSplitMatcher extends ReggieMatcher {
 

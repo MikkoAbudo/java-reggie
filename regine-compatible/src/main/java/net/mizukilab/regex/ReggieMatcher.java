@@ -26,8 +26,8 @@ final class ReggieMatcher extends Matcher {
 
   @Override
   RegexFrame advance(Operation op, int start) {
-    return pattern()
-        .code
-        .run(input, from, to, start, previous < 0 ? start : previous, transparent, anchoring, op);
+    if (frame == null) frame = pattern().code.newFrame();
+    return frame.run(
+        input, from, to, start, previous < 0 ? start : previous, transparent, anchoring, op);
   }
 }

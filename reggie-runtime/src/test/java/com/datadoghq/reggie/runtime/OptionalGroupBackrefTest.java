@@ -140,6 +140,6 @@ class OptionalGroupBackrefTest {
   @Test
   void nonNullableOptionalGroupIsNative() {
     ReggieMatcher m = Reggie.compile("(a)?\\1");
-    assertFalse(m instanceof JavaRegexFallbackMatcher, "(a)?\\1 must be native");
+    assertFalse(m.isJdkFallback(), "(a)?\\1 must be native");
   }
 }

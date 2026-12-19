@@ -66,7 +66,7 @@ class SubroutineBacktrackTest {
   void optionalGroupSubroutine_aba_notFallback() {
     ReggieMatcher m = Reggie.compile("^(a?)b(?1)a");
     assertFalse(
-        m instanceof JavaRegexFallbackMatcher,
+        m.isJdkFallback(),
         "Pattern ^(a?)b(?1)a must route to RECURSIVE_DESCENT, not JavaRegexFallbackMatcher");
   }
 
@@ -101,7 +101,7 @@ class SubroutineBacktrackTest {
   void quantifiedGroupSubroutine_ba_notFallback() {
     ReggieMatcher m = Reggie.compile("^(a?)+b(?1)a");
     assertFalse(
-        m instanceof JavaRegexFallbackMatcher,
+        m.isJdkFallback(),
         "Pattern ^(a?)+b(?1)a must route to RECURSIVE_DESCENT, not JavaRegexFallbackMatcher");
   }
 
@@ -127,7 +127,7 @@ class SubroutineBacktrackTest {
   void quantifiedGroupSubroutine_aba_notFallback() {
     ReggieMatcher m = Reggie.compile("^(a?)+b(?1)a");
     assertFalse(
-        m instanceof JavaRegexFallbackMatcher,
+        m.isJdkFallback(),
         "Pattern ^(a?)+b(?1)a must route to RECURSIVE_DESCENT, not JavaRegexFallbackMatcher");
   }
 

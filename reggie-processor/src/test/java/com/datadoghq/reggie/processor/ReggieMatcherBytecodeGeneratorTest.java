@@ -194,14 +194,14 @@ class ReggieMatcherBytecodeGeneratorTest {
   /**
    * A recursive-descent pattern with choice points the backtracker cannot run (more than 64
    * unbounded loops; an atomic group inside a lookaround) is not generated: the generator would not
-   * retry its choice points. It delegates to java.util.regex when allowed and the JDK parses it.
+   * retry its choice points. The legacy option emits choice bytecode instead.
    */
   @Test
   void testRecursiveDescentChoicePointsNotGenerated() throws Exception {
     String jdk = "(a|ab)\\1+c" + "(?:d*e)".repeat(65);
     ReggieMatcherBytecodeGenerator gen = new ReggieMatcherBytecodeGenerator("test", "J", jdk);
     assertEquals(
-        ReggieMatcherBytecodeGenerator.Realization.DELEGATE_FALLBACK, gen.resolveRealization(true));
+        ReggieMatcherBytecodeGenerator.Realization.JAVA_BYTECODE, gen.resolveRealization(true));
     UnsupportedOperationException e =
         assertThrows(UnsupportedOperationException.class, () -> gen.resolveRealization(false));
     assertTrue(
@@ -210,7 +210,9 @@ class ReggieMatcherBytecodeGeneratorTest {
     String noJdk = "(?|(a)|b)(?=(?>x))(x|xy)c";
     ReggieMatcherBytecodeGenerator gen2 = new ReggieMatcherBytecodeGenerator("test", "N", noJdk);
     assertThrows(UnsupportedOperationException.class, () -> gen2.resolveRealization(false));
-    assertThrows(UnsupportedOperationException.class, () -> gen2.resolveRealization(true));
+    assertEquals(
+        ReggieMatcherBytecodeGenerator.Realization.JAVA_BYTECODE, gen2.resolveRealization(true));
+    assertTrue(gen2.generateJavaBytecode().length > 0);
   }
 
   @Test
@@ -657,11 +659,11 @@ class ReggieMatcherBytecodeGeneratorTest {
 
   @Test
   void quantifiedAnchorOnlyGroup_returnsDelegateFallbackWhenAllowed() throws Exception {
-    // With ALLOW_JDK_FALLBACK, unsafe PIKEVM pattern must route to DELEGATE_FALLBACK
+    // With ALLOW_JDK_FALLBACK, unsafe PIKEVM pattern must route to JAVA_BYTECODE
     ReggieMatcherBytecodeGenerator gen =
         new ReggieMatcherBytecodeGenerator("test", "Cls", "($){2}");
     ReggieMatcherBytecodeGenerator.Realization r = gen.resolveRealization(true);
-    assertEquals(ReggieMatcherBytecodeGenerator.Realization.DELEGATE_FALLBACK, r);
+    assertEquals(ReggieMatcherBytecodeGenerator.Realization.JAVA_BYTECODE, r);
   }
 
   @Test

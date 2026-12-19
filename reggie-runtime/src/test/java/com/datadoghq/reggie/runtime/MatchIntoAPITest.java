@@ -145,7 +145,7 @@ class MatchIntoAPITest {
 
   @Test
   void javaRegexFallbackMatcherPopulatesCallerArrays() {
-    ReggieMatcher matcher = new JavaRegexFallbackMatcher("(a)?b", "test");
+    ReggieMatcher matcher = RuntimeCompiler.compileJavaBytecode("(a)?b", 0);
     int[] starts = new int[2];
     int[] ends = new int[2];
 

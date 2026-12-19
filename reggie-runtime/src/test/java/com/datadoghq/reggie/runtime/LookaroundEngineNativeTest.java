@@ -55,7 +55,7 @@ public class LookaroundEngineNativeTest {
     ReggieMatcher reggie = Reggie.compile(pat);
 
     assertFalse(
-        reggie instanceof JavaRegexFallbackMatcher,
+        reggie.isJdkFallback(),
         "B1: expected native matcher for lookahead-in-quantifier pattern: " + pat);
 
     Pattern jdk = Pattern.compile(pat);
@@ -100,7 +100,7 @@ public class LookaroundEngineNativeTest {
     ReggieMatcher reggie = Reggie.compile(pat);
 
     assertFalse(
-        reggie instanceof JavaRegexFallbackMatcher,
+        reggie.isJdkFallback(),
         "B11: expected native matcher for lookahead-in-alternation pattern: " + pat);
 
     Pattern jdk = Pattern.compile(pat);

@@ -32,6 +32,7 @@ public abstract class Matcher implements MatchResult {
   private boolean hit, required;
   private int last, first = -1, append;
   int changes;
+  RegexFrame frame;
   private RegexFrame result;
 
   Matcher(Pattern pattern, CharSequence input) {
@@ -49,6 +50,7 @@ public abstract class Matcher implements MatchResult {
   public Matcher usePattern(Pattern next) {
     if (next == null) throw new IllegalArgumentException("Pattern cannot be null");
     source = next;
+    frame = null;
     result = null;
     changes++;
     return this;

@@ -40,10 +40,10 @@ class FallbackPolicyTest {
   }
 
   @Test
-  void delegatesWhenFallbackEnabled() {
+  void emitsChoicesWithLegacyOption() {
     ReggieOptions opts = ReggieOptions.builder().allowJdkFallback().build();
     ReggieMatcher m = Reggie.compile(FALLBACK_PATTERN, opts);
-    assertTrue(m instanceof JavaRegexFallbackMatcher);
+    assertTrue(m instanceof CompiledRegex);
     // behaviorally correct: matches JDK
     java.util.regex.Pattern jdk = java.util.regex.Pattern.compile(FALLBACK_PATTERN);
     String in = "abcdxyz";
@@ -53,6 +53,6 @@ class FallbackPolicyTest {
   @Test
   void nativePatternUnaffected() {
     ReggieMatcher m = Reggie.compile("\\d{3}-\\d{3}-\\d{4}", ReggieOptions.DEFAULT);
-    assertFalse(m instanceof JavaRegexFallbackMatcher);
+    assertFalse(m.isJdkFallback());
   }
 }

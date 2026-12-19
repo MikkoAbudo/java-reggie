@@ -133,7 +133,6 @@ final class LaurikariDfaMatcher extends ReggieMatcher {
     } else {
       this.startStateByClass = null;
     }
-    markNativeRichApi();
   }
 
   private static int[] acceptStateIds(NFA nfa) {

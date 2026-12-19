@@ -91,9 +91,7 @@ class AnchorAlternationPikeVMTest {
   @ParameterizedTest(name = "[{index}] pat={0} in={1}")
   @MethodSource("guard3DollarPatterns")
   void guard3Dollar_routesToPikeVm(String pat, String in) {
-    assertFalse(
-        Reggie.compile(pat) instanceof JavaRegexFallbackMatcher,
-        "guard3: expected native matcher for: " + pat);
+    assertFalse(Reggie.compile(pat).isJdkFallback(), "guard3: expected native matcher for: " + pat);
   }
 
   @ParameterizedTest(name = "[{index}] pat={0} in={1}")
@@ -119,9 +117,7 @@ class AnchorAlternationPikeVMTest {
   @ParameterizedTest(name = "[{index}] pat={0} in={1}")
   @MethodSource("guard3ZPatterns")
   void guard3Z_routesToPikeVm(String pat, String in) {
-    assertFalse(
-        Reggie.compile(pat) instanceof JavaRegexFallbackMatcher,
-        "guard3: expected native matcher for: " + pat);
+    assertFalse(Reggie.compile(pat).isJdkFallback(), "guard3: expected native matcher for: " + pat);
   }
 
   // ---------------------------------------------------------------------------
@@ -164,9 +160,7 @@ class AnchorAlternationPikeVMTest {
   @ParameterizedTest(name = "[{index}] pat={0} in={1}")
   @MethodSource("guard2Patterns")
   void guard2_routesToPikeVm(String pat, String in) {
-    assertFalse(
-        Reggie.compile(pat) instanceof JavaRegexFallbackMatcher,
-        "guard2: expected native matcher for: " + pat);
+    assertFalse(Reggie.compile(pat).isJdkFallback(), "guard2: expected native matcher for: " + pat);
   }
 
   // ---------------------------------------------------------------------------
@@ -200,9 +194,7 @@ class AnchorAlternationPikeVMTest {
   @ParameterizedTest(name = "[{index}] pat={0} in={1}")
   @MethodSource("guard1Patterns")
   void guard1_routesToPikeVm(String pat, String in) {
-    assertFalse(
-        Reggie.compile(pat) instanceof JavaRegexFallbackMatcher,
-        "guard1: expected native matcher for: " + pat);
+    assertFalse(Reggie.compile(pat).isJdkFallback(), "guard1: expected native matcher for: " + pat);
   }
 
   // ---------------------------------------------------------------------------
@@ -243,8 +235,7 @@ class AnchorAlternationPikeVMTest {
   @MethodSource("wrappedAnchorPatterns")
   void wrappedAnchor_routesToPikeVm(String pat, String in) {
     assertFalse(
-        Reggie.compile(pat) instanceof JavaRegexFallbackMatcher,
-        "wrapped-anchor: expected native matcher for: " + pat);
+        Reggie.compile(pat).isJdkFallback(), "wrapped-anchor: expected native matcher for: " + pat);
   }
 
   private static String repr(String s) {
