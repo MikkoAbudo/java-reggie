@@ -963,7 +963,10 @@ Reggie is production-ready. Contributions are welcome!
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for detailed guidelines.
 
-## Maintainer
+## Maintainers
+
+**kleelovelife** (@MikkoAbudo)
+Email: mikkoabudo@proton.me
 
 **Jaroslav Bachořík** (@jbachorik)
 Email: jaroslav.bachorik@datadoghq.com
